@@ -16,7 +16,8 @@ wizard in Android Studio. The differences are:
 
 ## Toolchain
 
-This template tracks the newest published versions, **including previews**:
+This template tracks the newest published versions, **including previews**
+(except for the compile SDK, because previews make APKs unpublishable):
 
 | Component           | Version                        | Set in                                     |
 | ------------------- | ------------------------------ | ------------------------------------------ |
@@ -28,7 +29,7 @@ This template tracks the newest published versions, **including previews**:
 | NDK                 | r31 beta 1 (31.0.16996043)     | `app/build.gradle.kts`                     |
 | CMake               | 4.4.5                          | `app/build.gradle.kts`                     |
 | Build tools         | 38.0.0-rc2                     | `app/build.gradle.kts`                     |
-| Compile SDK         | 38.0-beta2                     | `app/build.gradle.kts`                     |
+| Compile SDK         | 37.2 (newest finalized)        | `app/build.gradle.kts`                     |
 | Target / min SDK    | 37 / 24                        | `app/build.gradle.kts`                     |
 
 Gradle downloads the JDK if it's missing, and AGP installs any missing SDK
@@ -36,8 +37,8 @@ packages as long as you've accepted the SDK licenses (`sdkmanager --licenses`).
 JDK 28 can't be used yet because Gradle doesn't run on it.
 
 To ship an app from this template, move back to stable releases: at the time of
-writing AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, NDK r30 (30.0.16248370), build
-tools 37.0.0, and compile SDK 37.2.
+writing AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, NDK r30 (30.0.16248370), and
+build tools 37.0.0.
 
 You should change the following after forking this template:
 

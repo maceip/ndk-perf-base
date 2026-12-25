@@ -5,9 +5,10 @@ plugins {
 android {
     namespace = "com.example.myapplication"
     compileSdk {
-        // Android 18 preview. For the newest finalized APIs instead, use
-        // `release(37) { minorApiLevel = 2 }`.
-        version = preview("38.0-beta2")
+        // The newest finalized APIs. `preview("38.0-beta2")` also works, but AGP
+        // then marks every APK (even release) as testOnly, so it can't be
+        // published and needs `adb install -t`.
+        version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion = "38.0.0-rc2"
     ndkVersion = "31.0.16996043"
