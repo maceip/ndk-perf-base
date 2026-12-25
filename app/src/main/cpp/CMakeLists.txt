@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22.1)
+cmake_minimum_required(VERSION 4.4)
 project("NDK App Template" VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CLANG_TIDY_PATH
@@ -15,7 +15,7 @@ find_package(junit-gtest REQUIRED CONFIG)
 # library.
 add_library(app_impl OBJECT app.cpp)
 target_include_directories(app_impl PUBLIC include)
-target_compile_features(app_impl PUBLIC cxx_std_20)
+target_compile_features(app_impl PUBLIC cxx_std_26)
 target_compile_options(app_impl
   PRIVATE
     -Wall

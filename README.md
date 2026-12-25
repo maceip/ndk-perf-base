@@ -14,10 +14,35 @@ wizard in Android Studio. The differences are:
 - Added C++ unit tests
 - Enable clang-tidy
 
+## Toolchain
+
+This template tracks the newest published versions, **including previews**:
+
+| Component           | Version                        | Set in                                     |
+| ------------------- | ------------------------------ | ------------------------------------------ |
+| Android Gradle      | 9.7.0-alpha01                  | `gradle/libs.versions.toml`                |
+| Kotlin              | 2.5.20-Beta1 (built in to AGP) | `gradle/libs.versions.toml`                |
+| Gradle              | 9.10.0-milestone-3             | `gradle/wrapper/gradle-wrapper.properties` |
+| JDK running Gradle  | 27                             | `gradle/gradle-daemon-jvm.properties`      |
+| Java/Kotlin target  | 25                             | `app/build.gradle.kts`                     |
+| NDK                 | r31 beta 1 (31.0.16996043)     | `app/build.gradle.kts`                     |
+| CMake               | 4.4.5                          | `app/build.gradle.kts`                     |
+| Build tools         | 38.0.0-rc2                     | `app/build.gradle.kts`                     |
+| Compile SDK         | 38.0-beta2                     | `app/build.gradle.kts`                     |
+| Target / min SDK    | 37 / 24                        | `app/build.gradle.kts`                     |
+
+Gradle downloads the JDK if it's missing, and AGP installs any missing SDK
+packages as long as you've accepted the SDK licenses (`sdkmanager --licenses`).
+JDK 28 can't be used yet because Gradle doesn't run on it.
+
+To ship an app from this template, move back to stable releases: at the time of
+writing AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, NDK r30 (30.0.16248370), build
+tools 37.0.0, and compile SDK 37.2.
+
 You should change the following after forking this template:
 
 1. Change the project name using the `rootProject.name` property in
-   `settings.gradle`.
+   `settings.gradle.kts`.
 2. Update the `groupId` and `applicationId`. `git grep com.example` and
    `git grep -i myapplication` to find places to update. You'll also need to
    rename and `com/example/myapplication` directories to match your new IDs, and
@@ -71,7 +96,7 @@ whichever is appropriate for the config you're testing.
 Warning: The output location of `compile_commands.json` is not stable because
 AGP uses a hash of the CMake commands as part of the output directory as a way
 to share objects between identical build variants. This means that you may need
-to repeat these steps if you change your build.gradle file. If the `find`
+to repeat these steps if you change your build.gradle.kts file. If the `find`
 command above is showing more than one hash for each CMake build type, you'll
 need to do a clean build and then rebuild to determine which path is the correct
 one. See https://issuetracker.google.com/232986281 for more information.
