@@ -1,5 +1,6 @@
 #include <jni.h>
 
+#include <iterator>
 #include <string>
 
 extern "C" JNIEXPORT jstring JNICALL string_from_jni(JNIEnv *env, jobject) {
@@ -7,7 +8,7 @@ extern "C" JNIEXPORT jstring JNICALL string_from_jni(JNIEnv *env, jobject) {
   return env->NewStringUTF(hello.c_str());
 }
 
-JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved __unused) {
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, [[maybe_unused]] void *reserved) {
   JNIEnv *env;
   if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
     return JNI_ERR;
@@ -21,8 +22,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved __unused) {
       {"stringFromJNI", "()Ljava/lang/String;",
        reinterpret_cast<void *>(string_from_jni)},
   };
-  int rc = env->RegisterNatives(c, methods,
-                                sizeof(methods) / sizeof(JNINativeMethod));
+  int rc = env->RegisterNatives(c, methods, std::size(methods));
   if (rc != JNI_OK) return rc;
 
   return JNI_VERSION_1_6;
