@@ -21,6 +21,13 @@ jobs:
           distribution: "zulu"
           cache: gradle
 
+      # AGP can't install beta NDKs by itself because the runner image hasn't
+      # accepted the license for preview packages.
+      - name: Install NDK
+        run: |
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -52,6 +59,13 @@ jobs:
           java-version: "27"
           distribution: "zulu"
           cache: gradle
+
+      # AGP can't install beta NDKs by itself because the runner image hasn't
+      # accepted the license for preview packages.
+      - name: Install NDK
+        run: |
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew

@@ -33,7 +33,8 @@ This template tracks the newest published versions, **including previews**
 | Target / min SDK    | 37 / 24                        | `app/build.gradle.kts`                     |
 
 Gradle downloads the JDK if it's missing, and AGP installs any missing SDK
-packages as long as you've accepted the SDK licenses (`sdkmanager --licenses`).
+packages as long as you've accepted their licenses. If it reports that a license
+hasn't been accepted, install that package once using `sdkmanager --channel=1`.
 JDK 28 can't be used yet because Gradle doesn't run on it.
 
 To ship an app from this template, move back to stable releases: at the time of
