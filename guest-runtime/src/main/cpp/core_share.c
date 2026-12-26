@@ -18,15 +18,16 @@
 // How many calls in quick succession a thread has to make before it's moved.
 #define CALLS_BEFORE_MOVE 4
 
-// How long to try each placement. Shorter trials would mostly measure how
-// quickly the cores change their clock speed. This only counts time in which
-// the guest makes calls.
-#define TRIAL_NS 20000000
+// How long to try each placement, and how much of that isn't measured because
+// the core is still raising its clock speed. This and the times below only count
+// time in which the guest makes calls.
+#define WARM_UP_NS 30000000
+#define TRIAL_NS 40000000
 
 // How long to use the best placement before trying all of them again. This
 // doubles each time the best one stays the same.
-#define MIN_USE_NS 200000000
-#define MAX_USE_NS 3200000000
+#define MIN_USE_NS 1000000000
+#define MAX_USE_NS 16000000000
 
 // Guest threads that make calls at the same time. If there are more, the ones
 // that made a call the longest time ago are forgotten.
@@ -38,7 +39,6 @@ enum placement {
   NO_THREADS,
   BUSIEST_THREAD,  // The one that computes the least between calls.
   ALL_THREADS,     // All that make a lot of calls.
-  PLACEMENTS,
 };
 
 struct guest_thread {
@@ -66,12 +66,13 @@ struct core_share {
   enum placement placement;
   bool is_trying;
   enum placement best;
-  double best_rate;  // In calls per nanosecond.
+  enum placement leader;  // The best one in the trials so far.
+  double leader_rate;     // In calls per nanosecond.
   uint64_t use_ns;
   // Since the current placement was chosen:
   uint64_t last_call;
-  uint64_t calls;
   uint64_t busy_ns;
+  uint64_t measured_calls;
 };
 
 static _Atomic uint64_t used_cores;
@@ -253,44 +254,60 @@ static void use(core_share *share, enum placement placement) {
     }
   }
   share->placement = placement;
-  share->calls = 0;
   share->busy_ns = 0;
+  share->measured_calls = 0;
+}
+
+static bool has_several_callers(const core_share *share, uint64_t now) {
+  int callers = 0;
+  for (int i = 0; i < MAX_THREADS; ++i) {
+    const struct guest_thread *thread = &share->threads[i];
+    if (thread->calls == CALLS_BEFORE_MOVE &&
+        now < thread->last_reply + COMPUTING_NS) {
+      ++callers;
+    }
+  }
+  return callers > 1;
 }
 
 static void choose_placement(core_share *share, uint64_t now) {
   const uint64_t since_last = now - share->last_call;
   share->last_call = now;
   if (since_last > COMPUTING_NS) return;
-  ++share->calls;
   share->busy_ns += since_last;
   if (!share->is_trying) {
     if (share->busy_ns < share->use_ns) return;
     share->is_trying = true;
-    share->best_rate = 0;
     use(share, NO_THREADS);
     return;
   }
+  if (share->busy_ns < WARM_UP_NS) return;
+  ++share->measured_calls;
   if (share->busy_ns < TRIAL_NS) return;
-  const double rate = (double)share->calls / (double)share->busy_ns;
+
+  const double rate = (double)share->measured_calls /
+                      (double)(share->busy_ns - WARM_UP_NS);
   // Moving threads has to be clearly better than leaving them alone.
-  const enum placement previous = share->best;
-  static _Thread_local enum placement leader;
-  if (share->placement == NO_THREADS || rate > share->best_rate * 1.1) {
-    share->best_rate = rate;
-    leader = share->placement;
+  if (share->placement == NO_THREADS || rate > share->leader_rate * 1.1) {
+    share->leader = share->placement;
+    share->leader_rate = rate;
   }
-  if (share->placement + 1 < PLACEMENTS) {
-    use(share, share->placement + 1);
+  if (share->placement == NO_THREADS) {
+    use(share, has_several_callers(share, now) ? BUSIEST_THREAD : ALL_THREADS);
     return;
   }
-  share->best = leader;
+  if (share->placement == BUSIEST_THREAD) {
+    use(share, ALL_THREADS);
+    return;
+  }
   share->is_trying = false;
-  if (leader != previous) {
+  if (share->leader != share->best) {
+    share->best = share->leader;
     share->use_ns = MIN_USE_NS;
   } else if (share->use_ns < MAX_USE_NS) {
     share->use_ns *= 2;
   }
-  use(share, leader);
+  use(share, share->best);
 }
 
 void core_share_call(core_share *share, pid_t id) {
