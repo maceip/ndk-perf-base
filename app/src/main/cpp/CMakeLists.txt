@@ -55,11 +55,12 @@ set_target_properties(app
 )
 
 add_library(app_tests SHARED
-  app_test.cpp
+  digit_network_test.cpp
   hint_session_test.cpp
   matmul_test.cpp
 )
 target_compile_features(app_tests PRIVATE cxx_std_20)
+target_compile_options(app_tests PRIVATE -Wno-c23-extensions)
 target_link_libraries(app_tests
   PRIVATE
     $<TARGET_OBJECTS:app_impl>

@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy", "torch"]
 # ///
-"""Trains the network in app/src/main/cpp/digits.bin.
+"""Trains the network in app/src/main/cpp/digits.bin, and makes test data for it.
 
 Run with `uv run tools/train_digits.py`. It takes about a minute and needs a C++
 compiler, because strokes are turned into images by the app's own code.
@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import math
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ import torch
 HIDDEN = 128
 EPOCHS = 14
 CPP = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/cpp"
+SAMPLES = CPP.parent.parent / "androidTest/assets/digit_samples.bin"
 CACHE = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.gettempdir()) / "digits-data"
 MNIST = "https://storage.googleapis.com/cvdf-datasets/mnist/"
 PEN = "https://archive.ics.uci.edu/ml/machine-learning-databases/pendigits/"
@@ -149,6 +151,18 @@ def main() -> None:
     data = b"".join(p.detach().contiguous().numpy().astype("<f4").tobytes() for p in parts)
     (CPP / "digits.bin").write_bytes(data)
     print(f"Wrote {len(data)} bytes to {CPP / 'digits.bin'}")
+
+    # One of each digit from the pen test set, for the app's tests: the number of
+    # segments, the segments, and the scores that the app should come up with.
+    samples = b""
+    for digit in range(10):
+        strokes = test_strokes[int(np.argmax(test_labels == digit))]
+        with torch.no_grad():
+            scores = network(torch.from_numpy(draw(strokes)))
+        samples += struct.pack("<i", len(strokes)) + strokes.astype("<f4").tobytes() + scores.numpy().astype("<f4").tobytes()
+        print(f"Sample {digit} looks like {scores.argmax()}")
+    SAMPLES.parent.mkdir(exist_ok=True)
+    SAMPLES.write_bytes(samples)
 
 
 main()
