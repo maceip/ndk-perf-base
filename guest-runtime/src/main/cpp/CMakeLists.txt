@@ -22,12 +22,14 @@ foreach(name warm_start warm_start_glibc)
   add_library(${name} SHARED warm_start/preload.c)
   target_compile_options(${name} PRIVATE -O2 -ffreestanding -fno-stack-protector)
 endforeach()
+target_compile_definitions(warm_start_glibc PRIVATE WARM_START_GLIBC)
 target_link_options(warm_start_glibc PRIVATE -nostdlib -Wl,-z,undefs)
 
 option(GUEST_RUNTIME_TESTS "Build what the device tests need" OFF)
 if(GUEST_RUNTIME_TESTS)
   set(tests ${CMAKE_CURRENT_SOURCE_DIR}/../../androidTest/cpp)
   add_library(guest_runtime_tests SHARED ${tests}/guest_runtime_tests.c)
+  add_library(starts_a_thread SHARED ${tests}/starts_a_thread.c)
   target_link_libraries(guest_runtime_tests PRIVATE guest_runtime android)
 
   # Android only installs files with names like libraries, and only programs that

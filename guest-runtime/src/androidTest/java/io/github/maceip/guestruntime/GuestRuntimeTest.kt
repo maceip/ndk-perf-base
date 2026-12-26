@@ -92,6 +92,19 @@ class GuestRuntimeTest {
     }
 
     @Test
+    fun warmProgramCanLoadLibraries() {
+        for (command in listOf(arrayOf(program), arrayOf(loader, program))) {
+            withWarmProgram(*command) { handle ->
+                assertEquals(0, run(handle, "load"))
+                val output = Pipe()
+                val (started) = Native.warmStart(handle, arrayOf("/some/name", "name"), arrayOf(), 0, output.write.fd, 2)
+                assertEquals("name\n", output.readAll())
+                assertEquals(0, Native.warmWait(started))
+            }
+        }
+    }
+
+    @Test
     fun warmProgramReportsHowItEnded() {
         withWarmProgram(program) { handle ->
             assertEquals(0, run(handle, "quiet"))
@@ -131,6 +144,9 @@ class GuestRuntimeTest {
     fun warmProgramFailsClearly() {
         assertFailsWith<IOException> { Native.warmCreate(arrayOf("/missing"), arrayOf(), preload) }
         assertFailsWith<IOException> { Native.warmCreate(arrayOf(program), arrayOf(), "/missing") }
+        assertFailsWith<IOException>("Copies wouldn't have the library's thread") {
+            Native.warmCreate(arrayOf(program), arrayOf("LD_PRELOAD=$libraries/libstarts_a_thread.so"), preload)
+        }
         withWarmProgram(program) { handle ->
             assertFailsWith<IOException> { run(handle, "x".repeat(2_000_000)) }
             assertFailsWith<IOException> { run(handle, *Array(9000) { "x" }) }

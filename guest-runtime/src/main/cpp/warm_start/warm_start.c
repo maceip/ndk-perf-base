@@ -115,10 +115,11 @@ warm_program *warm_program_create(const char *const arguments[],
   sockets[1] = -1;
   program->control = sockets[0];
   int32_t ready;
-  if (!receive_reply(program->control, &ready)) {
+  const bool replied = receive_reply(program->control, &ready);
+  if (!replied || ready != WARM_START_READY) {
     kill(program->process, SIGKILL);
     TEMP_FAILURE_RETRY(waitpid(program->process, NULL, 0));
-    errno = ENOEXEC;
+    errno = replied ? ENOTSUP : ENOEXEC;
     goto failed;
   }
   free(preload_variable);

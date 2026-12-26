@@ -17,6 +17,13 @@
 
 extern char **environ;
 extern int fork(void);
+extern void *dlsym(void *library, const char *name);
+#define NEXT_LIBRARY ((void *)-1L)
+
+// The program's name, which C libraries read before the program is stopped.
+// Android's has the first one, and glibc has all of them.
+extern char *__progname __attribute__((weak));
+extern char *__progname_full __attribute__((weak));
 
 static long call6(long number, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -59,6 +66,11 @@ static long call6(long number, long a, long b, long c, long d, long e, long f) {
 #define POLL_IN 1
 #define MASK_BLOCK 0
 #define MASK_SET 2
+#if defined(__aarch64__)
+#define OPEN_DIRECTORY_CLOSE_ON_EXEC 02040000
+#else
+#define OPEN_DIRECTORY_CLOSE_ON_EXEC 02200000
+#endif
 
 struct io_vector {
   void *data;
@@ -215,11 +227,34 @@ static void become(int socket, const struct start_block *block) {
     if (descriptors[i] > 2) CALL(close, descriptors[i], 0, 0, 0, 0);
   }
 
-  const char *name = strings;
-  for (const char *c = strings; *c != 0; ++c) {
+  char *name = strings;
+  for (char *c = strings; *c != 0; ++c) {
     if (*c == '/') name = c + 1;
   }
+  if (&__progname != NULL) __progname = name;
+  if (&__progname_full != NULL) __progname_full = strings;
   CALL(prctl, PR_SET_NAME, name, 0, 0, 0);
+}
+
+// fork() only copies the calling thread, so the copies of a program whose
+// libraries have started others wouldn't work.
+static bool has_other_threads(void) {
+  char entries[1024];
+  const int directory = (int)CALL(openat, -100, "/proc/self/task",
+                                  OPEN_DIRECTORY_CLOSE_ON_EXEC, 0, 0);
+  if (directory < 0) return false;
+  int count = 0;
+  long size;
+  while ((size = CALL(getdents64, directory, entries, sizeof(entries), 0, 0)) >
+         0) {
+    // Each entry has its size after two 8 byte numbers, and then its type and
+    // its name.
+    for (long i = 0; i < size; i += *(uint16_t *)(entries + i + 16)) {
+      if (entries[i + 19] != '.') ++count;
+    }
+  }
+  CALL(close, directory, 0, 0, 0, 0);
+  return count > 1;
 }
 
 struct copy {
@@ -227,10 +262,12 @@ struct copy {
   int socket;
 };
 
-__attribute__((constructor)) static void stop_before_main(int argc, char **argv,
-                                                          char **envp) {
+static int control = -1;
+static struct start_block block;
+
+__attribute__((constructor)) static void find_socket(int argc, char **argv,
+                                                     char **envp) {
   static const char prefix[] = WARM_START_SOCKET "=";
-  int control = -1;
   for (char **variable = envp; *variable != NULL; ++variable) {
     size_t i = 0;
     while (prefix[i] != 0 && (*variable)[i] == prefix[i]) ++i;
@@ -240,16 +277,24 @@ __attribute__((constructor)) static void stop_before_main(int argc, char **argv,
       control = control * 10 + (*c - '0');
     }
   }
-  if (control < 0) return;
+  if (control >= 0 && !find_start_block(argc, argv, envp, &block)) quit(127);
+}
 
-  struct start_block block;
-  if (!find_start_block(argc, argv, envp, &block)) quit(127);
+// Returns in each of the copies. This has to run after the constructors of all
+// libraries: until then the thread that loads them has the loader's lock, and a
+// copy, whose thread has another ID, could never get it.
+static void stop(void) {
+  if (control < 0) return;
+  if (has_other_threads()) {
+    send_reply(control, WARM_START_HAS_THREADS);
+    quit(127);
+  }
 
   const uint64_t child_ended = UINT64_C(1) << (SIGCHLD - 1);
   uint64_t old_signals;
   CALL(rt_sigprocmask, MASK_BLOCK, &child_ended, &old_signals, 8, 0);
   const int signals = (int)CALL(signalfd4, -1, &child_ended, 8, 02000000, 0);
-  if (signals < 0 || !send_reply(control, 0)) quit(127);
+  if (signals < 0 || !send_reply(control, WARM_START_READY)) quit(127);
 
   static struct copy copies[512];
   const int copy_limit = sizeof(copies) / sizeof(copies[0]);
@@ -313,3 +358,34 @@ __attribute__((constructor)) static void stop_before_main(int argc, char **argv,
     }
   }
 }
+
+// The program's first code calls one of these after the loader is done. Which
+// one depends on its C library.
+#if !defined(WARM_START_GLIBC)
+__attribute__((visibility("default"))) _Noreturn void __libc_init(
+    void *raw_arguments, void (*on_exit)(void),
+    int (*main)(int, char **, char **), const void *structors) {
+  void (*next)(void *, void (*)(void), int (*)(int, char **, char **),
+               const void *) = dlsym(NEXT_LIBRARY, "__libc_init");
+  if (next == NULL) quit(127);
+  stop();
+  next(raw_arguments, on_exit, main, structors);
+  quit(127);
+}
+#else
+__attribute__((visibility("default"))) int __libc_start_main(
+    int (*main)(int, char **, char **), int argc, char **argv,
+    int (*start)(int, char **, char **), void (*finish)(void),
+    void (*loader_finish)(void), void *stack_end) {
+  int (*next)(int (*)(int, char **, char **), int, char **,
+              int (*)(int, char **, char **), void (*)(void), void (*)(void),
+              void *) = dlsym(NEXT_LIBRARY, "__libc_start_main");
+  if (next == NULL) quit(127);
+  if (control >= 0) {
+    stop();
+    argc = (int)*block.argument_count - block.loader_arguments;
+    argv = (char **)block.arguments;
+  }
+  return next(main, argc, argv, start, finish, loader_finish, stack_end);
+}
+#endif

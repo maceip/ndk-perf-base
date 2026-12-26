@@ -11,6 +11,10 @@
 #define WARM_START_MAX_STRINGS 8192
 #define WARM_START_MAX_BYTES (1024 * 1024)
 
+// What the stopped process sends once at first.
+#define WARM_START_READY 0
+#define WARM_START_HAS_THREADS 1
+
 // The request has four file descriptors: standard input, output and error, and
 // the working directory. It comes through a socket of its own.
 struct warm_start_request {

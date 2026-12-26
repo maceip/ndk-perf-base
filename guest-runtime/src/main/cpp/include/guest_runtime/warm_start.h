@@ -10,6 +10,8 @@
 // Differences from starting it normally:
 //   - It's a child of the stopped process, not of the caller. warm_program_wait()
 //     passes on the exit status, and signals can be sent to the process ID.
+//   - The constructors of its libraries only run once, with the arguments and
+//     the environment that warm_program_create() gets.
 //   - All copies have the same memory layout, as apps have too. Don't use this
 //     where programs have to be protected from each other.
 //   - Changes to the program's file only count after making a new warm_program.
@@ -27,7 +29,8 @@ typedef struct warm_program warm_program;
 // The arguments are what has to be executed to run the program, so they can
 // begin with a loader such as /system/bin/linker64. preload is the path of
 // libwarm_start.so. The environment is used for loading the program. Returns
-// NULL and sets errno if that fails.
+// NULL and sets errno if that fails, to ENOTSUP if one of the program's libraries
+// starts a thread while it's loaded: copies wouldn't have that thread.
 warm_program *warm_program_create(const char *const arguments[],
                                   const char *const environment[],
                                   const char *preload);

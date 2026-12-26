@@ -1,5 +1,6 @@
 // The guest in the device tests. Without a known argument, it prints what it was
 // started with.
+#include <dlfcn.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -59,6 +60,14 @@ int main(int argc, char **argv) {
     char data[4096];
     ssize_t size;
     while ((size = read(0, data, sizeof(data))) > 0) write(1, data, (size_t)size);
+    return 0;
+  }
+  if (argc > 1 && strcmp(argv[1], "load") == 0) {
+    void *library = dlopen("libandroid.so", RTLD_NOW);
+    return library != NULL && dlsym(library, "ALooper_prepare") != NULL ? 0 : 1;
+  }
+  if (argc > 1 && strcmp(argv[1], "name") == 0) {
+    puts(getprogname());
     return 0;
   }
   if (argc > 1 && strcmp(argv[1], "spin") == 0) return spin();
