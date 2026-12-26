@@ -1,0 +1,515 @@
+From 48012edc88cdd6355e6aa07b38246b00c1b93f4a Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 14:13:02 -0500
+Subject: [PATCH] tawcroot: don't readlink path components that are known to be
+ directories
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tawcroot/include/path.h      |  13 +++
+ tawcroot/include/path_walk.h |   8 +-
+ tawcroot/src/path.c          |  17 ++-
+ tawcroot/src/path_walk.c     | 220 +++++++++++++++++++++++++++++++++--
+ tawcroot/src/syscalls_fs.c   |  18 +--
+ 5 files changed, 257 insertions(+), 19 deletions(-)
+
+diff --git a/tawcroot/include/path.h b/tawcroot/include/path.h
+index a91f7f2..fcfdb02 100644
+--- a/tawcroot/include/path.h
++++ b/tawcroot/include/path.h
+@@ -114,6 +114,13 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
+ 					     tawcroot_path_mode mode,
+ 					     tawcroot_path_intent intent);
+ 
++/* The same for an absolute path whose first `resolved` bytes the kernel
++ * just named (the lift of a dirfd, tawcroot_path_join's `kept`): they
++ * hold no symlink, so the walk starts after them. */
++tawcroot_path_result tawcroot_path_translate_lifted(
++	const char *guest_path, size_t resolved, char *out_suffix,
++	size_t out_cap, tawcroot_path_mode mode, tawcroot_path_intent intent);
++
+ /* Bind table, one entry per `-b src:dst[:ro]`. Fixed size: no malloc
+  * reachable from the handler. */
+ #define TAWCROOT_MAX_BINDS 32
+@@ -184,6 +191,12 @@ long tawcroot_path_fold_absolute(const char *path, char *out, size_t out_cap);
+  * ends in a dot component. -ENAMETOOLONG on overflow. */
+ long tawcroot_path_join(char *dir, size_t cap, const char *rel);
+ 
++/* The same; *kept is how much of `dir` is left in front of what was
++ * appended, or 0 when it can't be trusted to hold no symlink: /proc
++ * names a deleted directory by where it was. */
++long tawcroot_path_join_lifted(char *dir, size_t cap, const char *rel,
++			       size_t *kept);
++
+ /* Kernel-canonical host path of `fd` (its /proc/self/fd link, trailing
+  * slashes stripped). Returns the length, -EINVAL when /proc gives no
+  * absolute path, -ENAMETOOLONG. */
+diff --git a/tawcroot/include/path_walk.h b/tawcroot/include/path_walk.h
+index 9f04821..26e66cc 100644
+--- a/tawcroot/include/path_walk.h
++++ b/tawcroot/include/path_walk.h
+@@ -20,6 +20,10 @@
+ /* Offset of the first `..` component of `path`, or -1. */
+ long tawcroot_path_find_dotdot(const char *path);
+ 
++/* Forget the directories the walk has found free of symlinks: the root
++ * they are relative to changed. */
++void tawcroot_path_prefix_forget(void);
++
+ /* Translate against the current view globals, without the /proc
+  * magic-link policy, containment and rescue recording that
+  * tawcroot_path_translate adds. `guest_path` must be non-NULL.
+@@ -27,8 +31,10 @@ long tawcroot_path_find_dotdot(const char *path);
+  * A result routed into a bind may still hold `..` (never first): what
+  * precedes it may be a link only the kernel can resolve there. That
+  * route is not final, and skipped the RO check; the caller resolves the
+- * `..` and walks again. */
++ * `..` and walks again. The first `resolved` bytes of an absolute
++ * `guest_path` are known to hold no symlink (0: nothing is). */
+ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
++				       size_t resolved,
+ 				       char *out_suffix, size_t out_cap,
+ 				       tawcroot_path_mode mode,
+ 				       tawcroot_path_intent intent);
+diff --git a/tawcroot/src/path.c b/tawcroot/src/path.c
+index 6cad52e..aecc457 100644
+--- a/tawcroot/src/path.c
++++ b/tawcroot/src/path.c
+@@ -923,6 +923,7 @@ static int ends_in_dots(const char *path)
+ }
+ 
+ static tawcroot_path_result translate_once(const char *guest_path,
++					   size_t resolved,
+ 					   char *out_suffix, size_t out_cap,
+ 					   tawcroot_path_mode mode,
+ 					   tawcroot_path_intent intent)
+@@ -952,7 +953,9 @@ static tawcroot_path_result translate_once(const char *guest_path,
+ 	size_t ml = 0;
+ 	int kind = TAWCROOT_PROC_MAGIC_NONE;
+ 	for (int hop = 0; ; hop++) {
+-		r = tawcroot_path_walk(path, out_suffix, out_cap, mode, intent);
++		r = tawcroot_path_walk(path, resolved, out_suffix, out_cap,
++				       mode, intent);
++		resolved = 0;
+ 		ml = 0;
+ 		kind = TAWCROOT_PROC_MAGIC_NONE;
+ 		if (r.err || r.base_fd == tawcroot_rootfs_fd) break;
+@@ -987,6 +990,14 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
+ 					     char *out_suffix, size_t out_cap,
+ 					     tawcroot_path_mode mode,
+ 					     tawcroot_path_intent intent)
++{
++	return tawcroot_path_translate_lifted(guest_path, 0, out_suffix,
++					      out_cap, mode, intent);
++}
++
++tawcroot_path_result tawcroot_path_translate_lifted(
++	const char *guest_path, size_t resolved, char *out_suffix,
++	size_t out_cap, tawcroot_path_mode mode, tawcroot_path_intent intent)
+ {
+ 	tawcroot_path_result r = { .base_fd = -1 };
+ 	if (!guest_path || !out_suffix || out_cap == 0) {
+@@ -996,8 +1007,8 @@ tawcroot_path_result tawcroot_path_translate(const char *guest_path,
+ 	uint32_t s;
+ 	do {
+ 		s = view_read_begin();
+-		r = translate_once(guest_path, out_suffix, out_cap, mode,
+-				   intent);
++		r = translate_once(guest_path, resolved, out_suffix, out_cap,
++				   mode, intent);
+ 	} while (view_read_retry(s));
+ 	/* THE recording point for the DAC-override rescue (rescue.h):
+ 	 * every path-bearing handler funnels through here. */
+diff --git a/tawcroot/src/path_walk.c b/tawcroot/src/path_walk.c
+index 35624c1..d8fbc3a 100644
+--- a/tawcroot/src/path_walk.c
++++ b/tawcroot/src/path_walk.c
+@@ -7,12 +7,17 @@
+  * The walk readlinks each prefix left to right (the leaf too in FOLLOW
+  * mode) and splices a symlink's target in. `..` stays in the path until
+  * the walk reaches it, so it pops a resolved directory, as in the
+- * kernel, not the name of a link. Scratch buffers come from
+- * path_scratch.c: this runs on the guest's signal stack. */
++ * kernel, not the name of a link. Two things spare it readlinks: what
++ * the kernel itself just named (the cwd, a dirfd) holds no symlink, and
++ * neither do directories it walked before (the prefix cache). Scratch
++ * buffers come from path_scratch.c: this runs on the guest's signal
++ * stack. */
+ 
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++#include <sys/stat.h>
++
+ #include "errno_neg.h"
+ #include "io.h"
+ #include "linkstore.h"
+@@ -21,8 +26,10 @@
+ #include "path_walk.h"
+ #include "raw_sys.h"
+ #include "rescue.h"
++#include "syscalls_fs.h"
+ #include "sysnr.h"
+ #include "tawc_string.h"
++#include "tawc_uapi.h"
+ 
+ static int is_dotdot(const char *p)
+ {
+@@ -100,20 +107,36 @@ static const char *skip_climb(const char *rel)
+ 	return is_dotdot(rel) ? rel + 2 : 0;
+ }
+ 
+-long tawcroot_path_join(char *dir, size_t cap, const char *rel)
++static int ends_with_deleted_tag(const char *dir, size_t len)
++{
++	static const char tag[] = " (deleted)";
++	const size_t n = sizeof tag - 1;
++	return len >= n && memcmp(dir + len - n, tag, n) == 0;
++}
++
++long tawcroot_path_join_lifted(char *dir, size_t cap, const char *rel,
++			       size_t *kept)
+ {
+ 	size_t len = tawc_strlen(dir);
+ 	while (len > 0 && dir[len - 1] == '/') len--;
++	int deleted = ends_with_deleted_tag(dir, len);
+ 	int climbed = 0;
+ 	for (const char *p; (p = skip_climb(rel)); rel = p, climbed = 1)
+ 		len = parent_len(dir, len);
+ 	while (climbed && *rel == '/') rel++;
+ 	if (climbed && !*rel) rel = ".";
++	*kept = deleted ? 0 : len;
+ 	long e = tawc_str_append(dir, cap, &len, "/");
+ 	if (!e) e = tawc_str_append(dir, cap, &len, rel);
+ 	return e;
+ }
+ 
++long tawcroot_path_join(char *dir, size_t cap, const char *rel)
++{
++	size_t kept;
++	return tawcroot_path_join_lifted(dir, cap, rel, &kept);
++}
++
+ /* Replace component suf[start..end) by a symlink target into `tmp`, as
+  * an absolute path for normalize: "/<prefix>/<target><rest>", or
+  * "/<target><rest>" when the target is absolute. Slash runs are left to
+@@ -178,6 +201,7 @@ void tawcroot_path_memoize_well_known(void)
+ 		set->n++;
+ 	}
+ 	__atomic_store_n(&g_memo, set, __ATOMIC_RELEASE);
++	tawcroot_path_prefix_forget();
+ }
+ 
+ const void *tawcroot_path_memo_current(void)
+@@ -189,6 +213,7 @@ void tawcroot_path_memo_restore(const void *memo)
+ {
+ 	__atomic_store_n(&g_memo, (const struct memo_set *)memo,
+ 			 __ATOMIC_RELEASE);
++	tawcroot_path_prefix_forget();
+ }
+ 
+ /* Memoized target of the prefix suf[0..len) into `out`, or -1. */
+@@ -206,6 +231,168 @@ static long memo_readlink(const struct memo_set *set, const char *suf,
+ 	return -1;
+ }
+ 
++/* Prefix cache: directories of the rootfs whose path a walk found free
++ * of symlinks, with the identity they had. One statx through the kernel
++ * then replaces a readlink per component: when the path still leads to
++ * the same directory, it doesn't matter how. When it leads elsewhere (a
++ * component was replaced, by a symlink or not), the entry is ignored and
++ * the walk does its work. So unlike the memo above it can't go stale.
++ *
++ * A directory is only learned when it is wanted twice, because learning
++ * costs a statx too. That statx comes before the walk that confirms the
++ * path, so a symlink swapped in after it is still seen.
++ *
++ * Entries are seqlocks nobody waits for: a reader that races a writer
++ * misses, and so does a writer that races another. A fork child that
++ * inherits a write in progress just never uses that entry again. */
++#define PREFIX_SETS  64
++#define PREFIX_WORDS 24
++#define PREFIX_MAX   (PREFIX_WORDS * sizeof(uint64_t))
++
++struct prefix_id {
++	uint64_t dev, ino, btime;
++};
++
++struct prefix {
++	uint32_t seq;  /* odd: being written */
++	uint32_t len;  /* 0: empty */
++	uint32_t epoch;
++	uint64_t id[3];
++	uint64_t path[PREFIX_WORDS];
++};
++
++static struct prefix g_prefix[PREFIX_SETS];
++static uint32_t      g_prefix_wanted[PREFIX_SETS];
++static uint32_t      g_prefix_epoch;
++
++/* An entry only counts in the epoch it was learned in. A walk reads the
++ * epoch before the root fd, and a new root is in place before the epoch
++ * changes, so what a walk of the old root learns is never used in the
++ * new one. */
++void tawcroot_path_prefix_forget(void)
++{
++	__atomic_fetch_add(&g_prefix_epoch, 1, __ATOMIC_RELEASE);
++}
++
++/* The path in whole words, zero padded; its hash. */
++static uint32_t prefix_words(const char *path, size_t len,
++			     uint64_t words[PREFIX_WORDS], size_t *n)
++{
++	uint64_t h = len;
++	*n = (len + sizeof *words - 1) / sizeof *words;
++	words[*n - 1] = 0;
++	memcpy(words, path, len);
++	for (size_t i = 0; i < *n; i++) {
++		h = (h ^ words[i]) * 0x9e3779b97f4a7c15u;
++		h ^= h >> 32;
++	}
++	return (uint32_t)h ? (uint32_t)h : 1;
++}
++
++/* Which directory `path` leads to, for the kernel. */
++static int prefix_identify(int root_fd, const char *path,
++			   struct prefix_id *id)
++{
++	struct statx sx;
++	if (tawc_statx(root_fd, path, AT_NO_AUTOMOUNT,
++		       STATX_TYPE | STATX_INO | STATX_BTIME, &sx) != 0 ||
++	    !S_ISDIR(sx.stx_mode))
++		return 0;
++	id->dev = ((uint64_t)sx.stx_dev_major << 32) | sx.stx_dev_minor;
++	id->ino = sx.stx_ino;
++	/* So a new directory with a freed inode number isn't the old one. */
++	id->btime = sx.stx_mask & STATX_BTIME
++		? (uint64_t)sx.stx_btime.tv_sec * 1000000000u +
++			  sx.stx_btime.tv_nsec
++		: 0;
++	return 1;
++}
++
++static int prefix_find(uint32_t h, const uint64_t *words, size_t n,
++		       size_t len, uint32_t epoch, struct prefix_id *id)
++{
++	const struct prefix *p = &g_prefix[h % PREFIX_SETS];
++	uint32_t s = __atomic_load_n(&p->seq, __ATOMIC_ACQUIRE);
++	if ((s & 1) || __atomic_load_n(&p->len, __ATOMIC_RELAXED) != len ||
++	    __atomic_load_n(&p->epoch, __ATOMIC_RELAXED) != epoch)
++		return 0;
++	for (size_t i = 0; i < n; i++)
++		if (__atomic_load_n(&p->path[i], __ATOMIC_RELAXED) != words[i])
++			return 0;
++	id->dev   = __atomic_load_n(&p->id[0], __ATOMIC_RELAXED);
++	id->ino   = __atomic_load_n(&p->id[1], __ATOMIC_RELAXED);
++	id->btime = __atomic_load_n(&p->id[2], __ATOMIC_RELAXED);
++	__atomic_thread_fence(__ATOMIC_ACQUIRE);
++	return __atomic_load_n(&p->seq, __ATOMIC_RELAXED) == s;
++}
++
++/* What the walk knows about the directory it is about to walk to. */
++struct prefix_probe {
++	uint32_t         epoch;  /* from before the root fd was read */
++	size_t           learn;  /* its length, when it is to be learned */
++	struct prefix_id id;
++};
++
++/* 1 iff suf[0..len) is free of symlinks. Else the walk has to find out,
++ * and passes `probe` on to prefix_learn when it gets there. */
++static int prefix_known(int root_fd, char *suf, size_t len,
++			struct prefix_probe *probe)
++{
++	uint64_t words[PREFIX_WORDS];
++	size_t n;
++	probe->learn = 0;
++	if (len > PREFIX_MAX) return 0;
++	uint32_t h = prefix_words(suf, len, words, &n);
++
++	struct prefix_id id;
++	uint32_t *wanted = &g_prefix_wanted[h % PREFIX_SETS];
++	int found = prefix_find(h, words, n, len, probe->epoch, &id);
++	if (!found && __atomic_exchange_n(wanted, h, __ATOMIC_RELAXED) != h)
++		return 0;
++	char saved = suf[len];
++	suf[len] = 0;
++	int ok = prefix_identify(root_fd, suf, &probe->id);
++	suf[len] = saved;
++	if (!ok) return 0;
++	if (found && id.dev == probe->id.dev && id.ino == probe->id.ino &&
++	    id.btime == probe->id.btime)
++		return 1;
++	probe->learn = len;
++	return 0;
++}
++
++static void prefix_learn(const char *suf, const struct prefix_probe *probe)
++{
++	uint64_t words[PREFIX_WORDS];
++	size_t n;
++	uint32_t h = prefix_words(suf, probe->learn, words, &n);
++	struct prefix *p = &g_prefix[h % PREFIX_SETS];
++	uint32_t s = __atomic_load_n(&p->seq, __ATOMIC_RELAXED);
++	if ((s & 1) ||
++	    !__atomic_compare_exchange_n(&p->seq, &s, s + 1, 0,
++					 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
++		return;
++	__atomic_thread_fence(__ATOMIC_RELEASE);
++	__atomic_store_n(&p->len, (uint32_t)probe->learn, __ATOMIC_RELAXED);
++	__atomic_store_n(&p->epoch, probe->epoch, __ATOMIC_RELAXED);
++	__atomic_store_n(&p->id[0], probe->id.dev, __ATOMIC_RELAXED);
++	__atomic_store_n(&p->id[1], probe->id.ino, __ATOMIC_RELAXED);
++	__atomic_store_n(&p->id[2], probe->id.btime, __ATOMIC_RELAXED);
++	for (size_t i = 0; i < n; i++)
++		__atomic_store_n(&p->path[i], words[i], __ATOMIC_RELAXED);
++	__atomic_store_n(&p->seq, s + 2, __ATOMIC_RELEASE);
++}
++
++/* The parent of the leaf of `suf`, when at least two of its components
++ * are still to be walked from `i`; else 0. */
++static size_t prefix_worthwhile(const char *suf, size_t i)
++{
++	size_t len = parent_len(suf, tawc_strlen(suf));
++	for (size_t k = i + 1; k < len; k++)
++		if (suf[k] == '/') return len;
++	return 0;
++}
++
+ /* Readlink a hardlink-emulation link object by token. A store still
+  * LATENT is opened here, on the first token actually met. */
+ static long readlink_store(const char *tok, char *out, size_t cap)
+@@ -308,12 +495,14 @@ struct walk_end {
+  * `..` follows. Any other readlink error is returned; on -EACCES `suf`
+  * is cut to the prefix whose lookup was denied. -ELOOP past
+  * TAWC_SYMLOOP_MAX links, -ENAMETOOLONG when a splice overflows `cap`.
++ * suf[0..resolved) is known to hold no symlink.
+  *
+  * Hardlink emulation (linkstore.h): a `tawcroot:link:<token>` target is
+  * an opaque literal, never a path. A symlink object (hardlink of a
+  * symlink) splices its own target, relative to the NAME's parent like a
+  * real hardlinked symlink; anything else ends the walk on the store. */
+ static long walk_rootfs(int root_fd, char *suf, size_t cap,
++			size_t resolved, uint32_t epoch,
+ 			tawcroot_path_mode mode, struct walk_end *out)
+ {
+ 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+@@ -322,9 +511,10 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
+ 	int   hops   = 0;
+ 	/* suf[0..i) is walked: no links, no `..`. `is_dir`: it is also
+ 	 * known to be a searchable directory. */
+-	size_t i      = 0;
+-	int    is_dir = 1;
++	size_t i      = resolved;
++	int    is_dir = resolved == 0;
+ 	int    reroute = 1;
++	struct prefix_probe probe = { .epoch = epoch };
+ 	const struct memo_set *memo = __atomic_load_n(&g_memo, __ATOMIC_ACQUIRE);
+ 
+ 	for (;;) {
+@@ -338,6 +528,12 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
+ 				is_dir = 1;
+ 			}
+ 			reroute = 0;
++			probe.learn = 0;
++			size_t parent = prefix_worthwhile(suf, i);
++			if (parent && prefix_known(root_fd, suf, parent, &probe)) {
++				i = parent;
++				is_dir = 0;
++			}
+ 		}
+ 		if (suf[i] == '/') i++;
+ 		if (!suf[i]) return 0;
+@@ -373,6 +569,7 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
+ 
+ 		if (n == TAWC_EINVAL) {              /* not a symlink */
+ 			is_dir = 0;
++			if (end == probe.learn) prefix_learn(suf, &probe);
+ 			continue;
+ 		}
+ 		if (n == TAWC_ENOENT)                /* the syscall reports it */
+@@ -424,10 +621,13 @@ static long append_dir_slash(char *suf, size_t cap)
+ }
+ 
+ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
++				       size_t resolved,
+ 				       char *out_suffix, size_t out_cap,
+ 				       tawcroot_path_mode mode,
+ 				       tawcroot_path_intent intent)
+ {
++	const uint32_t epoch = __atomic_load_n(&g_prefix_epoch,
++					       __ATOMIC_ACQUIRE);
+ 	tawcroot_path_result r = { .base_fd = tawcroot_rootfs_fd };
+ 	const int root_fd = r.base_fd;
+ 
+@@ -455,15 +655,19 @@ tawcroot_path_result tawcroot_path_walk(const char *guest_path,
+ 			e = tawcroot_deleted_cwd_to_guest_abs(
+ 				joined, TAWCROOT_PATH_SCRATCH_SIZE);
+ 		if (e >= 0)
+-			e = tawcroot_path_join(joined, TAWCROOT_PATH_SCRATCH_SIZE,
+-					       guest_path);
++			e = tawcroot_path_join_lifted(
++				joined, TAWCROOT_PATH_SCRATCH_SIZE, guest_path,
++				&resolved);
+ 		abs = joined;
+ 	}
+ 	if (e >= 0) e = normalize(abs, out_suffix, out_cap);
+ 	if (e < 0) { r.err = e; return r; }
+ 
+ 	struct walk_end end = { .dir_marker = dir_marker };
+-	e = walk_rootfs(root_fd, out_suffix, out_cap, walk_mode, &end);
++	/* The same bytes of `out_suffix`, which has no leading '/'. */
++	if (resolved) resolved--;
++	e = walk_rootfs(root_fd, out_suffix, out_cap, resolved, epoch,
++			walk_mode, &end);
+ 	/* An unsearchable directory on the way: hand the walked part to the
+ 	 * DAC-override rescue so a fake-root retry can widen it. Its
+ 	 * components are verified symlink-free except the denied last one,
+diff --git a/tawcroot/src/syscalls_fs.c b/tawcroot/src/syscalls_fs.c
+index 92bcd55..27db941 100644
+--- a/tawcroot/src/syscalls_fs.c
++++ b/tawcroot/src/syscalls_fs.c
+@@ -76,12 +76,14 @@ long tawcroot_fs_path_is_empty(const char *gpath)
+ 	return first == 0;
+ }
+ 
+-static long translate_abs(const char *abs, tawcroot_path_mode mode,
++static long translate_abs(const char *abs, size_t resolved,
++			  tawcroot_path_mode mode,
+ 			  tawcroot_path_intent intent, struct fs_path *out)
+ {
+ 	char *suffix = (char *)out->path;
+-	tawcroot_path_result r = tawcroot_path_translate(
+-		abs, suffix, TAWCROOT_PATH_SCRATCH_SIZE, mode, intent);
++	tawcroot_path_result r = tawcroot_path_translate_lifted(
++		abs, resolved, suffix, TAWCROOT_PATH_SCRATCH_SIZE, mode,
++		intent);
+ 	if (r.err) return r.err;
+ 	out->fd      = r.base_fd;
+ 	out->is_root = (suffix[0] == 0);
+@@ -146,7 +148,7 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
+ 	out->ro   = 0;
+ 	/* The kernel ignores dirfd for absolute paths, even invalid ones. */
+ 	if (dirfd == AT_FDCWD || path_buf[0] == '/')
+-		return translate_abs(path_buf, mode, intent, out);
++		return translate_abs(path_buf, 0, mode, intent, out);
+ 
+ 	/* Reserved fds are EBADF (fdtab.h), never anchors. */
+ 	if (tawcroot_fd_is_reserved(dirfd)) return TAWC_EBADF;
+@@ -156,9 +158,11 @@ long tawcroot_fs_translate_local(struct tawcroot_path_scratch *scratch,
+ 		long al = tawcroot_fd_to_guest_abs(dirfd, abs,
+ 						   TAWCROOT_PATH_SCRATCH_SIZE);
+ 		if (al >= 0) {
+-			long je = tawcroot_path_join(
+-				abs, TAWCROOT_PATH_SCRATCH_SIZE, path_buf);
+-			return je ? je : translate_abs(abs, mode, intent, out);
++			size_t kept;
++			long je = tawcroot_path_join_lifted(
++				abs, TAWCROOT_PATH_SCRATCH_SIZE, path_buf, &kept);
++			return je ? je : translate_abs(abs, kept, mode, intent,
++						       out);
+ 		}
+ 		/* Only a dirfd outside the view (or closed: ENOENT) or a
+ 		 * non-path fd (EINVAL — the kernel's ENOTDIR/EBADF must
+-- 
+2.54.0 (Apple Git-157)
+
