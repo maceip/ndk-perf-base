@@ -16,8 +16,8 @@ wizard in Android Studio. The differences are:
 - Builds with pre-release versions of Gradle, the Android Gradle plugin, Kotlin
   and the NDK. Versions are in `gradle/libs.versions.toml`,
   `gradle/wrapper/gradle-wrapper.properties` and `app/build.gradle.kts`
-- Enables Kotlin's experimental language features. `LanguageFeaturesTest` has a
-  working example of each one
+- Enables Kotlin's experimental language features. `LanguageFeaturesTest` has
+  working examples
 
 The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
 

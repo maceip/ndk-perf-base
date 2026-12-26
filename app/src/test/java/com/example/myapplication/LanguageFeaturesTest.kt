@@ -60,6 +60,12 @@ private class Tag(val name: String)
 context(log: Log, tag: Tag)
 private fun record(message: String) = log.add("${tag.name}: $message")
 
+@JvmName("unitOfMillis")
+private fun unitOf(time: () -> Int): String = "ms"
+
+@JvmName("unitOfNanos")
+private fun unitOf(time: () -> Long): String = "ns"
+
 class LanguageFeaturesTest {
 
     // Nested type alias.
@@ -163,6 +169,13 @@ class LanguageFeaturesTest {
         }
 
         assertEquals([1, 3, 5], seen)
+    }
+
+    @Test
+    fun eagerLambdaAnalysis() {
+        // The overload is chosen by what the lambda returns.
+        assertEquals("ms", unitOf { 12 })
+        assertEquals("ns", unitOf { 12L })
     }
 
     @Test
