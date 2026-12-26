@@ -8,7 +8,7 @@
 // Android's C library or another one, such as glibc.
 //
 // Differences from starting it normally:
-//   - It's a child of the stopped process, not of the caller. warm_program_run()
+//   - It's a child of the stopped process, not of the caller. warm_program_wait()
 //     passes on the exit status, and signals can be sent to the process ID.
 //   - All copies have the same memory layout, as apps have too. Don't use this
 //     where programs have to be protected from each other.
