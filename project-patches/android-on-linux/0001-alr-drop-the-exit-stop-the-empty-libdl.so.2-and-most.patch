@@ -1,0 +1,381 @@
+From 71679679862b6d0445d07ec11260a73478dd68dc Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 15:00:40 -0500
+Subject: [PATCH 1/2] alr: drop the exit stop, the empty libdl.so.2 and most of
+ the symbol binding cost (not measured yet)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ runtime/alr/src/preload/alr_preload.c       | 173 +++++++++++++++++---
+ runtime/alr/src/supervisor/alr_supervisor.c |  13 +-
+ 2 files changed, 157 insertions(+), 29 deletions(-)
+
+diff --git a/runtime/alr/src/preload/alr_preload.c b/runtime/alr/src/preload/alr_preload.c
+index e0af6f2..dc098d9 100644
+--- a/runtime/alr/src/preload/alr_preload.c
++++ b/runtime/alr/src/preload/alr_preload.c
+@@ -25,6 +25,7 @@
+ #include "alr_resolv_proto.h"
+ 
+ #include <dlfcn.h>
++#include <link.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <stdarg.h>
+@@ -238,6 +239,127 @@ DECL(int,    mknod,      const char *, mode_t, dev_t);
+ DECL(int,    mknodat,    int, const char *, mode_t, dev_t);
+ DECL(int,    mkfifo,     const char *, mode_t);
+ 
++/* ── dlsym without libdl.so.2 ───────────────────────────────────────────
++ *
++ * dlsym lives in libdl.so.2 up to glibc 2.33 and in libc.so.6 from 2.34 on,
++ * where libdl.so.2 is an empty placeholder.  Linking against it the ordinary
++ * way puts libdl.so.2 in DT_NEEDED, so EVERY guest exec opened, mapped,
++ * relocated and unmapped a library with nothing in it.  A weak reference
++ * leaves it out and still binds to whichever library has the function.
++ *
++ * Where nothing does -- an older glibc, in a program that does not use libdl
++ * itself -- libdl is loaded here, with the two entry points those releases
++ * keep in libc for exactly that. */
++#pragma weak dlsym
++extern void *__libc_dlopen_mode(const char *, int) __attribute__((weak));
++extern void *__libc_dlsym(void *, const char *) __attribute__((weak));
++static void *(*g_dlsym)(void *, const char *);
++
++static void *next_dlsym(const char *name)
++{
++    if (!g_dlsym) {
++        g_dlsym = dlsym;
++        if (!g_dlsym && __libc_dlopen_mode && __libc_dlsym) {
++            /* RTLD_LAZY | __RTLD_DLOPEN */
++            void *dl = __libc_dlopen_mode("libdl.so.2", 0x80000001);
++            if (dl) g_dlsym = __libc_dlsym(dl, "dlsym");
++        }
++        if (!g_dlsym) return NULL;
++    }
++    return g_dlsym(RTLD_NEXT, name);
++}
++
++/* ── binding ~95 symbols on every exec ──────────────────────────────────
++ *
++ * alr_init() binds everything up front, for the reasons given there, and it
++ * runs in every process the guest starts.  dlsym(RTLD_NEXT) finds the calling
++ * object, takes the loader's lock and checks versions on every call.  This
++ * asks the same question of the same objects -- those behind us in load
++ * order, first definition wins, default version only -- after collecting
++ * their tables once.  Whatever it does not find or does not handle goes to
++ * dlsym, so the answer never depends on it. */
++struct next_obj {
++    const ElfW(Sym) *sym;
++    const char *str;
++    const uint32_t *hash;
++    const uint16_t *ver;
++    uintptr_t base;
++};
++#define ALR_NEXT_OBJS 128
++static struct next_obj g_next[ALR_NEXT_OBJS];
++static int g_nnext;                 /* 0: not collected, use dlsym */
++
++struct next_scan { int past_us, bad; };
++
++static int next_collect(struct dl_phdr_info *in, size_t sz, void *arg)
++{
++    struct next_scan *scan = arg;
++    struct next_obj o = { .base = in->dlpi_addr };
++    const ElfW(Dyn) *d = NULL;
++    int i;
++
++    (void)sz;
++    for (i = 0; i < in->dlpi_phnum; i++) {
++        const ElfW(Phdr) *p = &in->dlpi_phdr[i];
++        uintptr_t at = in->dlpi_addr + p->p_vaddr;
++        if (p->p_type == PT_DYNAMIC) d = (const ElfW(Dyn) *)at;
++        if (p->p_type == PT_LOAD && (uintptr_t)&g_nnext - at < p->p_memsz) {
++            scan->past_us = 1;
++            return 0;
++        }
++    }
++    if (!scan->past_us || !d) return 0;
++    if (in->dlpi_name && strstr(in->dlpi_name, "vdso")) return 0;
++/* glibc relocates these pointers in place, except in a read-only _DYNAMIC. */
++#define DPTR(x) ((x) < in->dlpi_addr ? (x) + in->dlpi_addr : (x))
++    for (; d->d_tag != DT_NULL; d++)
++        switch (d->d_tag) {
++        case DT_SYMTAB:   o.sym  = (const void *)DPTR(d->d_un.d_ptr); break;
++        case DT_STRTAB:   o.str  = (const void *)DPTR(d->d_un.d_ptr); break;
++        case DT_GNU_HASH: o.hash = (const void *)DPTR(d->d_un.d_ptr); break;
++        case DT_VERSYM:   o.ver  = (const void *)DPTR(d->d_un.d_ptr); break;
++        default: break;
++        }
++#undef DPTR
++    if (!o.sym || !o.str || !o.hash || g_nnext == ALR_NEXT_OBJS) {
++        scan->bad = 1;                  /* cannot see into it: ask dlsym */
++        return 1;
++    }
++    g_next[g_nnext++] = o;
++    return 0;
++}
++
++static void *next_sym(const char *name)
++{
++    const unsigned char *c;
++    uint32_t h = 5381;
++    int k;
++
++    for (c = (const unsigned char *)name; *c; c++) h = h * 33 + *c;
++    for (k = 0; k < g_nnext; k++) {
++        const struct next_obj *o = &g_next[k];
++        uint32_t nbucket = o->hash[0], first = o->hash[1];
++        uint32_t nbloom = o->hash[2], shift = o->hash[3], i;
++        const uint64_t *bloom = (const uint64_t *)(const void *)(o->hash + 4);
++        const uint32_t *bucket = (const uint32_t *)(const void *)(bloom + nbloom);
++        const uint32_t *chain = bucket + nbucket;
++        uint64_t w = bloom[(h / 64) & (nbloom - 1)];
++
++        if (!((w >> (h % 64)) & (w >> ((h >> shift) % 64)) & 1)) continue;
++        if ((i = bucket[h % nbucket]) == 0) continue;
++        do {
++            const ElfW(Sym) *s = &o->sym[i];
++            if ((chain[i - first] ^ h) >> 1) continue;
++            if (s->st_shndx == SHN_UNDEF) continue;
++            if (o->ver && (o->ver[i] & 0x8000)) continue;   /* old version */
++            if (strcmp(o->str + s->st_name, name) != 0) continue;
++            if (ELF64_ST_TYPE(s->st_info) != STT_FUNC) return next_dlsym(name);
++            return (void *)(o->base + s->st_value);
++        } while (!(chain[i++ - first] & 1));
++    }
++    return next_dlsym(name);
++}
++
+ static char g_missing[512];
+ static void note_missing(const char *n)
+ {
+@@ -251,7 +373,7 @@ static void note_missing(const char *n)
+  * versions (the __xstat family vanished in 2.33, stat/fstatat only appeared
+  * then).  Calling a NULL pointer segfaults the guest with no message at all,
+  * which is close to undebuggable -- record it and let the wrapper fall back. */
+-#define BIND(n) do { real_##n = dlsym(RTLD_NEXT, #n); \
++#define BIND(n) do { real_##n = next_sym(#n); \
+                      if (!real_##n) note_missing(#n); } while (0)
+ 
+ /* ── initialisation ──────────────────────────────────────────────────────
+@@ -325,15 +447,20 @@ static void alr_init(void)
+ 
+     /* Resolve everything up front: a lazy dlsym on the first wrapper call can
+      * fire during libc initialisation, and dlsym itself allocates. */
++    {
++        struct next_scan scan = { 0, 0 };
++        dl_iterate_phdr(next_collect, &scan);
++        if (scan.bad) g_nnext = 0;
++    }
+     BIND(open); BIND(openat); BIND(fopen); BIND(freopen); BIND(setmntent);
+     BIND(stat); BIND(lstat); BIND(fstatat); BIND(statx);
+     BIND(fstat); BIND(scandir); BIND(ttyname_r); BIND(mkfifoat);
+     BIND(name_to_handle_at); BIND(dlmopen);
+-    real_scandir64_ = dlsym(RTLD_NEXT, "scandir64");
+-    real_fstat64_   = dlsym(RTLD_NEXT, "fstat64");
+-    real_stat64_    = dlsym(RTLD_NEXT, "stat64");
+-    real_lstat64_   = dlsym(RTLD_NEXT, "lstat64");
+-    real_fstatat64_ = dlsym(RTLD_NEXT, "fstatat64");
++    real_scandir64_ = next_sym("scandir64");
++    real_fstat64_   = next_sym("fstat64");
++    real_stat64_    = next_sym("stat64");
++    real_lstat64_   = next_sym("lstat64");
++    real_fstatat64_ = next_sym("fstatat64");
+     if (!real_stat64_)    note_missing("stat64");
+     if (!real_lstat64_)   note_missing("lstat64");
+     if (!real_fstatat64_) note_missing("fstatat64");
+@@ -353,8 +480,8 @@ static void alr_init(void)
+     BIND(statvfs); BIND(statfs); BIND(dlopen);
+     BIND(utimes); BIND(lutimes); BIND(utime); BIND(futimesat);
+     BIND(truncate); BIND(mknod); BIND(mknodat); BIND(mkfifo);
+-    real_statvfs64_ = dlsym(RTLD_NEXT, "statvfs64");
+-    real_statfs64_  = dlsym(RTLD_NEXT, "statfs64");
++    real_statvfs64_ = next_sym("statvfs64");
++    real_statfs64_  = next_sym("statfs64");
+     if (!real_statvfs64_) note_missing("statvfs64");
+     if (!real_statfs64_)  note_missing("statfs64");
+ 
+@@ -664,7 +791,7 @@ int dl_iterate_phdr(int (*cb)(struct dl_phdr_info *, size_t, void *), void *data
+ {
+     static int (*real_dip)(int (*)(struct dl_phdr_info *, size_t, void *), void *);
+     void *pair[2];
+-    if (!real_dip) real_dip = dlsym(RTLD_NEXT, "dl_iterate_phdr");
++    if (!real_dip) real_dip = next_dlsym("dl_iterate_phdr");
+     if (!real_dip) { errno = ENOSYS; return -1; }
+     lg("alr trace phdr: dl_iterate_phdr called\n");
+     pair[0] = (void *)cb; pair[1] = data;
+@@ -686,7 +813,7 @@ unsigned long getauxval(unsigned long t)
+ {
+     static unsigned long (*real_gav)(unsigned long);
+     unsigned long v;
+-    if (!real_gav) real_gav = dlsym(RTLD_NEXT, "getauxval");
++    if (!real_gav) real_gav = next_dlsym("getauxval");
+     if (!real_gav) return 0;
+     v = real_gav(t);
+     if (t == AT_EXECFN) lg("alr trace auxv: AT_EXECFN=%s\n", v ? (const char *)v : "(0)");
+@@ -2086,7 +2213,7 @@ static int spawn_common(pid_t *pid, const char *path,
+ 
+     ensure_init();
+     if (!real_posix_spawn)
+-        real_posix_spawn = dlsym(RTLD_NEXT, "posix_spawn");
++        real_posix_spawn = next_dlsym("posix_spawn");
+     if (!real_posix_spawn) return ENOSYS;
+     {
+         int is_host = 0;
+@@ -2536,7 +2663,7 @@ int socket(int domain, int type, int protocol)
+         errno = EPROTONOSUPPORT;
+         return -1;
+     }
+-    if (!real_socket) real_socket = dlsym(RTLD_NEXT, "socket");
++    if (!real_socket) real_socket = next_dlsym("socket");
+     if (!real_socket) { errno = ENOSYS; return -1; }
+     return real_socket(domain, type, protocol);
+ }
+@@ -2632,7 +2759,7 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
+     ensure_init();
+     k = un_rewrite(addr, len, &un, &ul);
+     if (k < 0) return -1;
+-    if (!real_bind) real_bind = dlsym(RTLD_NEXT, "bind");
++    if (!real_bind) real_bind = next_dlsym("bind");
+     if (!real_bind) { errno = ENOSYS; return -1; }
+     return k ? real_bind(fd, (const struct sockaddr *)&un, ul)
+              : real_bind(fd, addr, len);
+@@ -2646,7 +2773,7 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len)
+     ensure_init();
+     k = un_rewrite(addr, len, &un, &ul);
+     if (k < 0) return -1;
+-    if (!real_connect) real_connect = dlsym(RTLD_NEXT, "connect");
++    if (!real_connect) real_connect = next_dlsym("connect");
+     if (!real_connect) { errno = ENOSYS; return -1; }
+     return k ? real_connect(fd, (const struct sockaddr *)&un, ul)
+              : real_connect(fd, addr, len);
+@@ -2718,7 +2845,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
+     socklen_t cap = len ? *len : 0;     /* the caller's real buffer size */
+     int r;
+     ensure_init();
+-    if (!real_getsockname) real_getsockname = dlsym(RTLD_NEXT, "getsockname");
++    if (!real_getsockname) real_getsockname = next_dlsym("getsockname");
+     if (!real_getsockname) { errno = ENOSYS; return -1; }
+     r = real_getsockname(fd, addr, len);
+     if (r == 0) un_unrewrite(addr, len, cap);
+@@ -2730,7 +2857,7 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *len)
+     socklen_t cap = len ? *len : 0;     /* the caller's real buffer size */
+     int r;
+     ensure_init();
+-    if (!real_getpeername) real_getpeername = dlsym(RTLD_NEXT, "getpeername");
++    if (!real_getpeername) real_getpeername = next_dlsym("getpeername");
+     if (!real_getpeername) { errno = ENOSYS; return -1; }
+     r = real_getpeername(fd, addr, len);
+     if (r == 0) un_unrewrite(addr, len, cap);
+@@ -2742,7 +2869,7 @@ int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
+     socklen_t cap = len ? *len : 0;
+     int r;
+     ensure_init();
+-    if (!real_accept4) real_accept4 = dlsym(RTLD_NEXT, "accept4");
++    if (!real_accept4) real_accept4 = next_dlsym("accept4");
+     if (!real_accept4) { errno = ENOSYS; return -1; }
+     r = real_accept4(fd, addr, len, flags);
+     if (r >= 0) un_unrewrite(addr, len, cap);
+@@ -2779,7 +2906,7 @@ static int rb_connect(void)
+      * The general rule this is an instance of: alr's OWN paths must never go
+      * through rw().  The guest cannot name them and has no business reaching
+      * them; only we do, and we already hold them in host form. */
+-    if (!real_connect) real_connect = dlsym(RTLD_NEXT, "connect");
++    if (!real_connect) real_connect = next_dlsym("connect");
+     if (!real_connect) { close(fd); return -1; }
+     if (real_connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
+         close(fd); return -1;
+@@ -3055,8 +3182,8 @@ int getaddrinfo(const char *node, const char *service,
+         struct addrinfo *g = NULL;
+         int rc;
+ 
+-        if (!real_gai) real_gai = dlsym(RTLD_NEXT, "getaddrinfo");
+-        if (!real_fai) real_fai = dlsym(RTLD_NEXT, "freeaddrinfo");
++        if (!real_gai) real_gai = next_dlsym("getaddrinfo");
++        if (!real_fai) real_fai = next_dlsym("freeaddrinfo");
+         if (!real_gai) return EAI_FAIL;
+         rc = real_gai(node, service, hints, &g);
+         if (rc != 0) return rc;
+@@ -3818,7 +3945,7 @@ int ioctl(int fd, unsigned long req, ...)
+     va_end(ap);
+ 
+     ensure_init();
+-    if (!real_ioctl) real_ioctl = dlsym(RTLD_NEXT, "ioctl");
++    if (!real_ioctl) real_ioctl = next_dlsym("ioctl");
+     if (!real_ioctl) { errno = ENOSYS; return -1; }
+ 
+     switch (req) {
+@@ -3950,7 +4077,7 @@ static int alr_tc_get(int fd, struct termios *out)
+ {
+     struct alr_ktermios k;
+ 
+-    if (!real_ioctl) real_ioctl = dlsym(RTLD_NEXT, "ioctl");
++    if (!real_ioctl) real_ioctl = next_dlsym("ioctl");
+     if (!real_ioctl) { errno = ENOSYS; return -1; }
+     if (real_ioctl(fd, TCGETS, &k) != 0) return -1;
+     if (out) {
+@@ -3995,7 +4122,7 @@ int tcsetattr(int fd, int act, const struct termios *t)
+     case TCSAFLUSH: cmd = TCSETSF; break;
+     default: errno = EINVAL; return -1;
+     }
+-    if (!real_ioctl) real_ioctl = dlsym(RTLD_NEXT, "ioctl");
++    if (!real_ioctl) real_ioctl = next_dlsym("ioctl");
+     if (!real_ioctl) { errno = ENOSYS; return -1; }
+     memset(&k, 0, sizeof k);
+     k.c_iflag = t->c_iflag;
+diff --git a/runtime/alr/src/supervisor/alr_supervisor.c b/runtime/alr/src/supervisor/alr_supervisor.c
+index 1f86b63..64efba7 100644
+--- a/runtime/alr/src/supervisor/alr_supervisor.c
++++ b/runtime/alr/src/supervisor/alr_supervisor.c
+@@ -29,7 +29,6 @@
+ #define PTRACE_O_TRACEVFORK  0x00000004
+ #define PTRACE_O_TRACECLONE  0x00000008
+ #define PTRACE_O_TRACEEXEC   0x00000010
+-#define PTRACE_O_TRACEEXIT   0x00000040
+ #endif
+ #ifndef PTRACE_O_EXITKILL
+ #define PTRACE_O_EXITKILL    0x00100000
+@@ -39,7 +38,6 @@
+ #define PTRACE_EVENT_VFORK   2
+ #define PTRACE_EVENT_CLONE   3
+ #define PTRACE_EVENT_EXEC    4
+-#define PTRACE_EVENT_EXIT    6
+ #endif
+ #ifndef NT_PRSTATUS
+ #define NT_PRSTATUS 1
+@@ -338,7 +336,10 @@ int alr_supervise(const struct alr_sup_opts *o, int *status_out,
+      * the denominator for the counters beside it. */
+     clock_gettime(CLOCK_MONOTONIC, &t_start);
+     long opts = PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE
+-              | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEEXIT | PTRACE_O_EXITKILL;
++              | PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL;
++    /* No PTRACE_O_TRACEEXIT: it stops every process AND thread once more on
++     * the way out, a round trip each, for an event nothing here acts on.
++     * waitpid() reports the exit itself. */
+ 
+     memset(&s, 0, sizeof s);
+     s.log_level  = o->log_level;
+@@ -417,7 +418,7 @@ int alr_supervise(const struct alr_sup_opts *o, int *status_out,
+          *   SIGTRAP|0x80  when PTRACE_O_TRACESYSGOOD is set
+          *   bare SIGTRAP, event 0, from a tracee we already know
+          * We set neither TRACESYSGOOD nor PTRACE_SYSCALL, and the only bare
+-         * SIGTRAPs we legitimately expect carry an event (fork/exec/exit,
++         * SIGTRAPs we legitimately expect carry an event (fork/exec,
+          * handled above) or are the startup SIGSTOP (SIGSTOP, not SIGTRAP).
+          * So either shape means someone put this process into syscall-stop
+          * mode.  Count it and say so loudly -- the number is the evidence for
+@@ -457,8 +458,8 @@ int alr_supervise(const struct alr_sup_opts *o, int *status_out,
+                 if (live(&s) == 0 && leader_done) break;
+                 continue;
+             }
+-            /* EXEC and EXIT need no bookkeeping: options are inherited and
+-             * the tracee is already registered. */
++            /* EXEC needs no bookkeeping: options are inherited and the
++             * tracee is already registered. */
+             ptrace(PTRACE_CONT, t, 0, 0);
+             continue;
+         }
+-- 
+2.54.0 (Apple Git-157)
+

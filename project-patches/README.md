@@ -43,6 +43,20 @@ Pixels matched the original in 4,000 random requests, but error handling was add
 
 The patches are under BionicX's licence, in `bionicx/LICENSE`.
 
+## android-on-linux
+
+Two patches for [android-on-linux](https://github.com/Meapri/android-on-linux), made against commit `bf2c883`. **They have never run on a phone, so there are no times for them yet.** The phone was disconnected before the first measurement.
+
+They are meant to make every program start cheaper:
+
+- The supervisor no longer stops each process and thread on its way out. Nothing used that stop.
+- Programs no longer load `libdl.so.2`, which has been empty since glibc 2.34. There is a fallback for older versions.
+- About 95 symbol lookups per start use one scan of the symbol tables, and fall back to `dlsym`.
+
+On a Mac they build, `make check` passes, and `pytest` has the same 44 failures and 1 error with and without them.
+
+The patches are under the project's MIT licence, in `android-on-linux/LICENSE`.
+
 ## Shroot
 
 No patch. Version 1.2.0 (`c18a372`) already answers many calls inside the guest's own thread or over shared memory, spins briefly before it sleeps, and asks the kernel for same-core wake-ups. Keeping the guest on the supervisor's core, as `core_share` does, would work against that spinning. This comes from reading its code and documents, not from measuring it.
