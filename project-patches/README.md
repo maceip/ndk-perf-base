@@ -24,6 +24,25 @@ Still to do: run TAWC's tests on a phone with these patches, and measure the sec
 
 The patches are under TAWC's MIT licence, in `tawc/LICENSE.MIT`.
 
+## BionicX
+
+Two patches for [BionicX](https://github.com/taowen/bionicx), made against commit `7bc2dd9`. The first makes its X server faster: image uploads no longer wait for the drawing thread, text copies only its own area instead of the whole window, and many points are drawn as one fill. The second makes each program start do less: it rewrites `resolv.conf` only when the servers change, touches less memory and looks up paths faster.
+
+The phone was disconnected after 2 of 8 rounds, so these times for the first patch are preliminary. They are from BionicX's server in a test app on a Pixel 11 Pro XL, in ms for rounds 1 and 2:
+
+| Request | Before | After |
+| --- | ---: | ---: |
+| 24 lines of text | 221 / 190 | 3.3 / 3.3 |
+| One text label | 1.64 / 1.65 | 0.10 / 0.07 |
+| 200 points | 9.9 / 19.4 | 0.78 / 0.87 |
+| 1280x720 image, the client's wait only | 12.0 / 5.2 | 2.3 / 2.3 |
+
+Requests that the patch doesn't touch also came out 1.5 to 4 times faster in these rounds, so only the gain for text is clearly larger than the noise.
+
+Pixels matched the original in 4,000 random requests, but error handling was added to the queued uploads after that. The second patch hasn't run on a phone, so no speedup is claimed for it. BionicX's own runtime test and real desktop apps haven't been run with either.
+
+The patches are under BionicX's licence, in `bionicx/LICENSE`.
+
 ## Shroot
 
 No patch. Version 1.2.0 (`c18a372`) already answers many calls inside the guest's own thread or over shared memory, spins briefly before it sleeps, and asks the kernel for same-core wake-ups. Keeping the guest on the supervisor's core, as `core_share` does, would work against that spinning. This comes from reading its code and documents, not from measuring it.
