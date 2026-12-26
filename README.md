@@ -18,6 +18,11 @@ wizard in Android Studio. The differences are:
   `gradle/wrapper/gradle-wrapper.properties` and `app/build.gradle.kts`
 - Enables Kotlin's experimental language features. `LanguageFeaturesTest` has
   working examples
+- Compiles release builds for link-time optimization
+- Adds a matrix multiply that picks between SME2 and NEON when it runs, and
+  `HintSession`, which tells Android how long repeating work is allowed to take
+- Adds native benchmarks. Run them on a connected arm64 device with
+  `./benchmark.sh`
 
 The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
 

@@ -21,6 +21,18 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                // Lets native code call APIs newer than minSdk behind __builtin_available checks,
+                // and makes it an error to call them without one.
+                arguments += "-DANDROID_WEAK_API_DEFS=ON"
+                if (providers.gradleProperty("benchmarks").isPresent) {
+                    arguments += "-DAPP_BENCHMARKS=ON"
+                    abiFilters += "arm64-v8a"
+                }
+            }
+        }
     }
 
     // Kotlin's jvmTarget follows targetCompatibility.

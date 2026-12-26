@@ -19,7 +19,11 @@ find_package(junit-gtest REQUIRED CONFIG)
 # similar to repackaging a static library as a shared library, but is the CMake
 # way of doing it, and doesn't waste time building the intermediate static
 # library.
-add_library(app_impl OBJECT app.cpp)
+add_library(app_impl OBJECT
+  app.cpp
+  matmul.cpp
+  matmul_sme2.cpp
+)
 target_include_directories(app_impl PUBLIC include)
 target_compile_features(app_impl PUBLIC cxx_std_20)
 target_compile_options(app_impl
@@ -41,11 +45,37 @@ set_target_properties(app
     LINK_DEPENDS ${CMAKE_SOURCE_DIR}/libapp.map.txt
 )
 
-add_library(app_tests SHARED app_test.cpp)
+add_library(app_tests SHARED
+  app_test.cpp
+  hint_session_test.cpp
+  matmul_test.cpp
+)
+target_compile_features(app_tests PRIVATE cxx_std_20)
 target_link_libraries(app_tests
   PRIVATE
     $<TARGET_OBJECTS:app_impl>
     googletest::gtest
     googletest::gmock
     junit-gtest::junit-gtest
+    android
 )
+
+# Off by default so that normal builds don't have to download Google Benchmark.
+# benchmark.sh turns this on.
+option(APP_BENCHMARKS "Build the native benchmarks" OFF)
+if(APP_BENCHMARKS)
+  include(FetchContent)
+  set(BENCHMARK_ENABLE_TESTING OFF)
+  set(BENCHMARK_ENABLE_INSTALL OFF)
+  FetchContent_Declare(benchmark
+    URL https://github.com/google/benchmark/archive/refs/tags/v1.10.0.tar.gz
+    URL_HASH SHA256=acc5c7c0fbed855c4aaa2d7c3c36fb82b0c15c28f4e151e3f679c2fc0aa404af
+    EXCLUDE_FROM_ALL
+    SYSTEM
+  )
+  FetchContent_MakeAvailable(benchmark)
+
+  add_executable(app_benchmarks app_benchmark.cpp $<TARGET_OBJECTS:app_impl>)
+  target_compile_features(app_benchmarks PRIVATE cxx_std_20)
+  target_link_libraries(app_benchmarks PRIVATE benchmark::benchmark_main android)
+endif()

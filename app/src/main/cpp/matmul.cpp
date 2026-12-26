@@ -1,0 +1,94 @@
+#include "matmul.h"
+
+#include <algorithm>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+
+namespace {
+
+// Handles the [row_begin, row_end) x [col_begin, col_end) part of c.
+void multiply_block(const float* a, const float* b, float* c, size_t inner,
+                    size_t cols, size_t row_begin, size_t row_end,
+                    size_t col_begin, size_t col_end) {
+  for (size_t i = row_begin; i < row_end; ++i) {
+    float* out = c + i * cols;
+    std::fill(out + col_begin, out + col_end, 0.0f);
+    for (size_t k = 0; k < inner; ++k) {
+      const float scale = a[i * inner + k];
+      const float* in = b + k * cols;
+      for (size_t j = col_begin; j < col_end; ++j) out[j] += scale * in[j];
+    }
+  }
+}
+
+}  // namespace
+
+void matmul_portable(const float* a, const float* b, float* c, size_t rows,
+                     size_t inner, size_t cols) {
+  multiply_block(a, b, c, inner, cols, 0, rows, 0, cols);
+}
+
+#if defined(__aarch64__)
+
+void matmul_neon(const float* a, const float* b, float* c, size_t rows,
+                 size_t inner, size_t cols) {
+  // Each 4x16 block of c stays in 16 registers for the whole inner loop. The
+  // rest are enough to hold 16 columns of b and 4 values of a.
+  constexpr size_t kRows = 4;
+  constexpr size_t kVectors = 4;
+  constexpr size_t kCols = kVectors * 4;
+  const size_t block_rows = rows - rows % kRows;
+  const size_t block_cols = cols - cols % kCols;
+
+  for (size_t i = 0; i < block_rows; i += kRows) {
+    for (size_t j = 0; j < block_cols; j += kCols) {
+      float32x4_t sum[kRows][kVectors] = {};
+      for (size_t k = 0; k < inner; ++k) {
+        const float32x4x4_t in = vld1q_f32_x4(b + k * cols + j);
+        for (size_t r = 0; r < kRows; ++r) {
+          const float32x4_t scale = vdupq_n_f32(a[(i + r) * inner + k]);
+          for (size_t v = 0; v < kVectors; ++v) {
+            sum[r][v] = vfmaq_f32(sum[r][v], in.val[v], scale);
+          }
+        }
+      }
+      for (size_t r = 0; r < kRows; ++r) {
+        for (size_t v = 0; v < kVectors; ++v) {
+          vst1q_f32(c + (i + r) * cols + j + v * 4, sum[r][v]);
+        }
+      }
+    }
+  }
+  multiply_block(a, b, c, inner, cols, 0, block_rows, block_cols, cols);
+  multiply_block(a, b, c, inner, cols, block_rows, rows, 0, cols);
+}
+
+bool cpu_has_sme2() { return (getauxval(AT_HWCAP2) & HWCAP2_SME2) != 0; }
+
+void matmul(const float* a, const float* b, float* c, size_t rows, size_t inner,
+            size_t cols) {
+  // Starting up the SME unit costs more than a tiny multiply saves. On a Tensor
+  // G6, NEON is twice as fast at 8x8 and SME2 is about twice as fast at 12x12.
+  constexpr size_t kMinSme2Work = 1000;
+  static const bool has_sme2 = cpu_has_sme2();
+  if (has_sme2 && rows * inner * cols >= kMinSme2Work) {
+    matmul_sme2(a, b, c, rows, inner, cols);
+  } else {
+    matmul_neon(a, b, c, rows, inner, cols);
+  }
+}
+
+#else
+
+bool cpu_has_sme2() { return false; }
+
+void matmul(const float* a, const float* b, float* c, size_t rows, size_t inner,
+            size_t cols) {
+  matmul_portable(a, b, c, rows, inner, cols);
+}
+
+#endif
