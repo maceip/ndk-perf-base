@@ -23,7 +23,7 @@ class MainActivity : AppCompatActivity() {
         binding.drawing.canvas = canvas
         binding.clear.setOnClickListener { canvas.clear() }
         canvas.digit.observe(this) { digit ->
-            binding.digit.text = digit?.toString()
+            binding.digit.text = digit?.digitToChar()?.toString()
             binding.prompt.isVisible = digit == null
             binding.clear.isEnabled = digit != null
         }

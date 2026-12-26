@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "benchmark/benchmark.h"
+#include "digit_image.h"
+#include "digit_network.h"
 #include "hint_session.h"
 #include "matmul.h"
 
@@ -43,6 +45,30 @@ void BM_matmul_sme2(benchmark::State& state) {
 }
 BENCHMARK(BM_matmul_sme2)->Name("BM_matmul/sme2")->MATMUL_SIZES;
 #endif
+
+// The two steps of recognizing a digit, with about as many segments as one has.
+void BM_draw_digit_image(benchmark::State& state) {
+  std::vector<Segment> strokes;
+  for (int i = 0; i < 60; ++i) {
+    const auto at = [](int step) {
+      return static_cast<float>(step * step % 97);
+    };
+    strokes.push_back({at(i), at(i + 3), at(i + 1), at(i + 4)});
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(draw_digit_image(strokes));
+  }
+}
+BENCHMARK(BM_draw_digit_image);
+
+void BM_score_digit(benchmark::State& state) {
+  const Segment stroke = {0.0f, 0.0f, 1.0f, 3.0f};
+  const DigitImage image = draw_digit_image({&stroke, 1});
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(score_digit(image));
+  }
+}
+BENCHMARK(BM_score_digit);
 
 // Does a fixed amount of work 120 times a second and sleeps in between, like a
 // game's main thread. The time is what each frame's work took, not the sleep.
