@@ -45,25 +45,6 @@ bool has_swapchain_extension(VkPhysicalDevice device) {
   });
 }
 
-// The validation layer finds mistakes in how Vulkan is used and writes them to
-// the log. It only runs in debug builds, and only if it's in the APK.
-std::vector<const char*> layers() {
-#if !defined(NDEBUG)
-  static constexpr const char* kValidation = "VK_LAYER_KHRONOS_validation";
-  uint32_t count = 0;
-  vkEnumerateInstanceLayerProperties(&count, nullptr);
-  std::vector<VkLayerProperties> available(count);
-  vkEnumerateInstanceLayerProperties(&count, available.data());
-  if (std::ranges::any_of(available, [](const auto& layer) {
-        return strcmp(layer.layerName, kValidation) == 0;
-      })) {
-    __android_log_print(ANDROID_LOG_INFO, "app", "Using %s", kValidation);
-    return {kValidation};
-  }
-#endif
-  return {};
-}
-
 VkSemaphore create_semaphore(VkDevice device) {
   const VkSemaphoreCreateInfo info = {
       .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -111,12 +92,9 @@ bool Renderer::create_device() {
                                  .apiVersion = VK_API_VERSION_1_3};
   const char* const instance_extensions[] = {
       VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
-  const std::vector<const char*> enabled_layers = layers();
   const VkInstanceCreateInfo instance_info = {
       .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
       .pApplicationInfo = &app,
-      .enabledLayerCount = static_cast<uint32_t>(enabled_layers.size()),
-      .ppEnabledLayerNames = enabled_layers.data(),
       .enabledExtensionCount = std::size(instance_extensions),
       .ppEnabledExtensionNames = instance_extensions};
   if (vkCreateInstance(&instance_info, nullptr, &instance_) != VK_SUCCESS) {

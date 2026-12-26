@@ -59,6 +59,12 @@ jobs:
       - name: Build and run unit tests
         run: ./gradlew --stacktrace check
 
+      - name: Check that native libraries work with 16 KB pages
+        run: ./gradlew --stacktrace checkPageSizes
+
+      - name: Test the native checks
+        run: ./gradlew --stacktrace -p native-checks test
+
   device-tests:
     name: Run device tests
     needs: build

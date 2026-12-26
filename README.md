@@ -26,6 +26,8 @@ wizard in Android Studio. The differences are:
   digit network uses it
 - Adds native benchmarks. Run them on a connected arm64 device with
   `./benchmark.sh`
+- Adds `./gradlew checkNative`, which finds problems with native code before you
+  release it. Other apps can use it too, see below
 
 The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
 Drawing needs Vulkan 1.3; without it, the app says so.
@@ -43,6 +45,43 @@ You should change the following after forking this template:
 4. (Optional) Relicense the project if you don't want your code covered by Zero
    Clause BSD.
 
+## Checking native code before a release
+
+With a phone connected, `./gradlew checkNative` answers three questions. Each
+also has a task of its own:
+
+- `checkPageSizes`: will Google Play accept it? This names every native library
+  that doesn't work with 16 KB pages, and the dependency it comes from. It
+  doesn't need a phone, so it also runs on GitHub.
+- `compareNativeBenchmarks`: did it get slower? This builds the commit where your
+  branch left `main` and takes turns running both versions. Anything that looks
+  different is measured again before it counts. To see what your uncommitted
+  changes do, use `-PnativeChecks.baseline=HEAD`.
+- `checkReleaseOnDevice`: does the release build work? This runs the device tests
+  on release code instead of debug code. It also reports mistakes in how the app
+  uses Vulkan, by temporarily changing the phone's GPU debugging settings.
+
+The checks are a Gradle plugin in `native-checks`. It isn't published anywhere
+yet. To use it in another app, run
+`./gradlew -p native-checks publishToMavenLocal`, add `mavenLocal()` to the
+repositories in `pluginManagement`, and then:
+
+```kotlin
+plugins {
+    id("io.github.maceip.native-checks") version "0.1.0"
+}
+
+nativeChecks {
+    vulkanValidation = true // If the app uses Vulkan.
+    benchmarks {
+        target = "my_benchmarks" // A CMake executable that uses Google Benchmark.
+    }
+}
+```
+
+It was tested with version 9.7.0-alpha01, 9.5.3 and 8.13.2 of the Android Gradle
+plugin. It only checks apps, not libraries.
+
 ## Changing the shaders or the network
 
 The compiled shaders and the trained network are checked in, so building the app
@@ -52,12 +91,6 @@ run `tools/compile_shaders.sh`. To train the network again, run
 [MNIST](https://github.com/cvdfoundation/mnist) and from
 [Pen-Based Recognition of Handwritten Digits](https://archive.ics.uci.edu/dataset/81/pen+based+recognition+of+handwritten+digits)
 by E. Alpaydin and F. Alimoglu (CC BY 4.0), which the test samples are from too.
-
-To check for mistakes in how the app uses Vulkan, put
-`libVkLayer_khronos_validation.so` from the
-[Vulkan validation layers](https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases)
-in `app/src/debug/jniLibs/arm64-v8a`. Debug builds use it if it's there, and it
-writes to logcat.
 
 ## How to use this template in Android Studio
 
