@@ -13,11 +13,18 @@ wizard in Android Studio. The differences are:
 - Uses `RegisterNatives` via `JNI_OnLoad` instead of name-based lookups
 - Added C++ unit tests
 - Enable clang-tidy
+- Builds with pre-release versions of Gradle, the Android Gradle plugin, Kotlin
+  and the NDK. Versions are in `gradle/libs.versions.toml`,
+  `gradle/wrapper/gradle-wrapper.properties` and `app/build.gradle.kts`
+- Enables Kotlin's experimental language features. `LanguageFeaturesTest` has a
+  working example of each one
+
+The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
 
 You should change the following after forking this template:
 
 1. Change the project name using the `rootProject.name` property in
-   `settings.gradle`.
+   `settings.gradle.kts`.
 2. Update the `groupId` and `applicationId`. `git grep com.example` and
    `git grep -i myapplication` to find places to update. You'll also need to
    rename and `com/example/myapplication` directories to match your new IDs, and
@@ -71,7 +78,7 @@ whichever is appropriate for the config you're testing.
 Warning: The output location of `compile_commands.json` is not stable because
 AGP uses a hash of the CMake commands as part of the output directory as a way
 to share objects between identical build variants. This means that you may need
-to repeat these steps if you change your build.gradle file. If the `find`
+to repeat these steps if you change your build.gradle.kts file. If the `find`
 command above is showing more than one hash for each CMake build type, you'll
 need to do a clean build and then rebuild to determine which path is the correct
 one. See https://issuetracker.google.com/232986281 for more information.

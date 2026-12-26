@@ -2,7 +2,7 @@
 
 #include <string>
 
-extern "C" JNIEXPORT jstring JNICALL string_from_jni(JNIEnv *env, jobject) {
+extern "C" JNIEXPORT jstring JNICALL string_from_jni(JNIEnv *env, jclass) {
   std::string hello = "Hello from C++";
   return env->NewStringUTF(hello.c_str());
 }

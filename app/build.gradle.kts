@@ -1,5 +1,5 @@
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-import org.jetbrains.kotlin.gradle.dsl.ReturnValueCheckerMode
+import org.jetbrains.kotlin.powerassert.gradle.PowerAssertCompilationFilter
 
 plugins {
     alias(libs.plugins.android.application)
@@ -48,7 +48,7 @@ kotlin {
         progressiveMode = true
 
         // Language features that still need a flag in this compiler. Everything else that is new
-        // since Kotlin 1.6 is on by default. LanguageFeaturesTest covers each entry.
+        // since Kotlin 1.6 is on by default. LanguageFeaturesTest has examples.
         freeCompilerArgs.addAll(
             "-Xcallable-references-to-contextual",
             "-Xcollection-literals",
@@ -62,11 +62,24 @@ kotlin {
             "-Xrich-errors",
             "-Xstrict-equality-for-structural-classes",
         )
-    }
 
-    // Warn whenever the result of one of our own functions is dropped, not just stdlib ones.
-    @OptIn(ExperimentalKotlinGradlePluginApi::class)
-    returnValueCheckerMode = ReturnValueCheckerMode.Full
+        // Warn when the result of one of our own functions is dropped, not just stdlib ones. This
+        // is a flag because AGP's built-in Kotlin ignores kotlin.returnValueCheckerMode.
+        freeCompilerArgs.add("-Xreturn-value-checker=full")
+    }
+}
+
+// Failed assertions print the value of every subexpression. These are kotlin.test functions because
+// kotlin.assert is a no-op on Android devices, where JVM assertions are disabled.
+@OptIn(ExperimentalKotlinGradlePluginApi::class)
+powerAssert {
+    functions = setOf("kotlin.test.assertTrue", "kotlin.test.assertEquals")
+    // The default filter only matches a compilation named "test", which Android variants don't have
+    // (KT-68534). These are debugUnitTest, debugAndroidTest and so on.
+    compilationFilter = PowerAssertCompilationFilter { it.name.endsWith("Test") }
+    // Only needed by functions annotated with @PowerAssert, and the plugin adds it without a
+    // version, which doesn't resolve with AGP's built-in Kotlin.
+    addRuntimeDependency = false
 }
 
 dependencies {
@@ -77,6 +90,8 @@ dependencies {
     implementation(libs.androidx.test.ext.junit.gtest)
     implementation(libs.googletest)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
+    androidTestImplementation(libs.kotlin.test.junit)
 }
