@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.powerassert.gradle.PowerAssertCompilationFilter
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.power.assert)
+    id("io.github.maceip.native-checks")
 }
 
 android {
@@ -27,10 +28,6 @@ android {
                 // Lets native code call APIs newer than minSdk behind __builtin_available checks,
                 // and makes it an error to call them without one.
                 arguments += "-DANDROID_WEAK_API_DEFS=ON"
-                if (providers.gradleProperty("benchmarks").isPresent) {
-                    arguments += "-DAPP_BENCHMARKS=ON"
-                    abiFilters += "arm64-v8a"
-                }
             }
         }
     }
@@ -97,6 +94,16 @@ powerAssert {
     // Only needed by functions annotated with @PowerAssert, and the plugin adds it without a
     // version, which doesn't resolve with AGP's built-in Kotlin.
     addRuntimeDependency = false
+}
+
+nativeChecks {
+    vulkanValidation = true
+    benchmarks {
+        target = "app_benchmarks"
+        cmakeArguments.add("-DAPP_BENCHMARKS=ON")
+        // The frame benchmarks sleep between frames, so they would take minutes to compare.
+        arguments.add("--benchmark_filter=-frame")
+    }
 }
 
 dependencies {

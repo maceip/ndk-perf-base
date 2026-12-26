@@ -57,8 +57,8 @@ public abstract class CheckPageSizesTask : DefaultTask() {
             return
         }
         throw GradleException(
-            "These don't work on devices with 16 KB pages, and from February 1, 2027 Google Play rejects updates " +
-                "that have them:\n\n$text\n" +
+            "These don't work on devices with 16 KB pages. From February 1, 2027, Google Play rejects updates " +
+                "that have them, if the app targets Android 15 or newer:\n\n$text\n" +
                 "Update the dependency, or for your own code use NDK r28 or newer. " +
                 "https://developer.android.com/guide/practices/page-sizes",
         )
