@@ -24,7 +24,7 @@
 #include "guest_runtime/core_share.h"
 
 #define MAX_GUEST_THREADS 6
-enum placement { SCHEDULER, ONE_CORE, CORE_SHARE };
+enum placement { SCHEDULER, SCHEDULER_AGAIN, ONE_CORE, CORE_SHARE, PLACEMENTS };
 
 struct load {
   int compute_us;  // Between two calls.
@@ -52,6 +52,7 @@ struct shared {
   uint64_t spins_per_us;
 };
 static struct shared *shared;
+static int one_core;
 
 static double now(void) {
   struct timespec t;
@@ -121,7 +122,7 @@ static void measure(const struct mix *mix, enum placement placement, double seco
     sendmsg(sockets[1], &message, 0);
     close(listener);
     read(sockets[1], &byte, 1);
-    if (placement == ONE_CORE) pin(0, 0);
+    if (placement == ONE_CORE) pin(0, one_core);
     pthread_t threads[MAX_GUEST_THREADS];
     struct guest guests[MAX_GUEST_THREADS];
     for (int i = 0; i < mix->threads; ++i) {
@@ -144,7 +145,7 @@ static void measure(const struct mix *mix, enum placement placement, double seco
   sched_getaffinity(0, sizeof(before), &before);
   pthread_t timer;
   pthread_create(&timer, NULL, stop_later, &seconds);
-  if (placement == ONE_CORE) pin(0, 0);
+  if (placement == ONE_CORE) pin(0, one_core);
   core_share *share = placement == CORE_SHARE ? core_share_create() : NULL;
   const double start = now();
   write(sockets[0], &byte, 1);
@@ -180,6 +181,8 @@ static int compare(const void *a, const void *b) {
 int main(int argc, char **argv) {
   const double seconds = argc > 1 ? atof(argv[1]) : 0.2;
   const int repeats = argc > 2 ? atoi(argv[2]) : 7;
+  one_core = argc > 3 ? atoi(argv[3]) : 0;
+  const char *only = argc > 4 ? argv[4] : "0123456789";
   setvbuf(stdout, NULL, _IOLBF, 0);
   shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   double best = 1e9;
@@ -190,30 +193,31 @@ int main(int argc, char **argv) {
     if (time < best) best = time;
   }
   shared->spins_per_us = (uint64_t)(1000000 / (best * 1e6));
-  printf("%-32s %10s %10s %10s\n", "rounds per second", "scheduler", "one core", "core_share");
+  printf("%-32s %10s %10s %10s %10s\n", "rounds per second", "scheduler", "again", "one core", "core_share");
   for (size_t m = 0; m < sizeof(mixes) / sizeof(mixes[0]); ++m) {
-    double samples[3][MAX_GUEST_THREADS + 1][32];
+    if (!strchr(only, (int)('0' + m))) continue;
+    double samples[PLACEMENTS][MAX_GUEST_THREADS + 1][32];
     for (int r = 0; r < repeats; ++r) {
-      for (int p = 0; p < 3; ++p) {
+      for (int p = 0; p < PLACEMENTS; ++p) {
         double rates[MAX_GUEST_THREADS] = {0};
-        measure(&mixes[m], (enum placement)((p + r) % 3), seconds, rates);
+        measure(&mixes[m], (enum placement)((p + r) % PLACEMENTS), seconds, rates);
         double sum = 0;
         for (int i = 0; i < mixes[m].threads; ++i) {
-          samples[(p + r) % 3][i][r] = rates[i];
+          samples[(p + r) % PLACEMENTS][i][r] = rates[i];
           sum += rates[i];
         }
-        samples[(p + r) % 3][MAX_GUEST_THREADS][r] = sum;
+        samples[(p + r) % PLACEMENTS][MAX_GUEST_THREADS][r] = sum;
       }
     }
     const int split = mixes[m].loads[0].calls != mixes[m].loads[mixes[m].threads - 1].calls;
     for (int part = split ? 0 : -1; part < (split ? 2 : 0); ++part) {
       const int index = part < 0 ? MAX_GUEST_THREADS : part;
-      double medians[3];
-      for (int p = 0; p < 3; ++p) {
+      double medians[PLACEMENTS];
+      for (int p = 0; p < PLACEMENTS; ++p) {
         qsort(samples[p][index], (size_t)repeats, sizeof(double), compare);
         medians[p] = samples[p][index][repeats / 2];
       }
-      printf("%-32s %10.0f %10.0f %10.0f%s\n", mixes[m].name, medians[0], medians[1], medians[2],
+      printf("%-32s %10.0f %10.0f %10.0f %10.0f%s\n", mixes[m].name, medians[0], medians[1], medians[2], medians[3],
              part < 0 ? "" : part == 0 ? "  (the calls)" : "  (each computing thread)");
     }
   }

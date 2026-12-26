@@ -12,33 +12,47 @@
 #include <time.h>
 #include <unistd.h>
 
-// What a call costs a guest thread when it's on the supervisor's core and when
-// it isn't, measured in an app on a Pixel 11.
-#define NEAR_CALL_NS 7000
-#define FAR_CALL_NS 55000
-
 // A thread that hasn't made a call for this long is computing.
 #define COMPUTING_NS 1000000
 
-// How many calls in a row a thread has to make before it's worth moving.
+// How many calls in quick succession a thread has to make before it's moved.
 #define CALLS_BEFORE_MOVE 4
+
+// How long to try each placement. Shorter trials would mostly measure how
+// quickly the cores change their clock speed. This only counts time in which
+// the guest makes calls.
+#define TRIAL_NS 20000000
+
+// How long to use the best placement before trying all of them again. This
+// doubles each time the best one stays the same.
+#define MIN_USE_NS 200000000
+#define MAX_USE_NS 3200000000
 
 // Guest threads that make calls at the same time. If there are more, the ones
 // that made a call the longest time ago are forgotten.
 #define MAX_THREADS 64
 
+// Which guest threads are kept on the supervisor's core. What's best depends on
+// how much they compute between calls and on the phone, so it's measured.
+enum placement {
+  NO_THREADS,
+  BUSIEST_THREAD,  // The one that computes the least between calls.
+  ALL_THREADS,     // All that make a lot of calls.
+  PLACEMENTS,
+};
+
 struct guest_thread {
   pid_t id;  // 0 if this entry isn't used.
   bool is_near;
   bool is_waiting;
-  int calls;
+  int calls;  // In quick succession, up to CALLS_BEFORE_MOVE.
   uint64_t last_reply;
-  // How long it runs between a reply and its next call, on average.
-  uint64_t gap;
+  uint64_t gap;  // The average time between a reply and the next call.
 };
 
 struct core_share {
-  int core;
+  int core;  // -1 if there wasn't one left.
+  pid_t supervisor;
   cpu_set_t supervisor_cores;  // Where the supervisor could run before.
 
   pthread_t releaser;
@@ -48,6 +62,16 @@ struct core_share {
   bool stopping;
   int near_count;
   struct guest_thread threads[MAX_THREADS];
+
+  enum placement placement;
+  bool is_trying;
+  enum placement best;
+  double best_rate;  // In calls per nanosecond.
+  uint64_t use_ns;
+  // Since the current placement was chosen:
+  uint64_t last_call;
+  uint64_t calls;
+  uint64_t busy_ns;
 };
 
 static _Atomic uint64_t used_cores;
@@ -58,35 +82,50 @@ static uint64_t now_ns(void) {
   return (uint64_t)time.tv_sec * 1000000000 + (uint64_t)time.tv_nsec;
 }
 
-static long max_frequency(int core) {
+static long read_number(const char *format, int core) {
   char path[80];
-  snprintf(path, sizeof(path),
-           "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", core);
+  snprintf(path, sizeof(path), format, core);
   FILE *file = fopen(path, "re");
   if (file == NULL) return 0;
-  long frequency = 0;
-  if (fscanf(file, "%ld", &frequency) != 1) frequency = 0;
+  long number = 0;
+  if (fscanf(file, "%ld", &number) != 1) number = 0;
   fclose(file);
-  return frequency;
+  return number;
 }
 
-// Returns -1 if all of them are taken.
-static int take_fast_core(const cpu_set_t *allowed) {
-  int best = -1;
-  long best_frequency = -1;
+static long core_speed(int core) {
+  const long capacity =
+      read_number("/sys/devices/system/cpu/cpu%d/cpu_capacity", core);
+  if (capacity > 0) return capacity;
+  return read_number("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq",
+                     core);
+}
+
+// Takes the slowest core that is still at least 3/4 as fast as the fastest one,
+// because threads that only compute need the fastest one more. Returns -1 if
+// there is no core left.
+static int take_core(const cpu_set_t *allowed) {
+  const char *forced = getenv("CORE_SHARE_CORE");
+  if (forced) return atoi(forced);
+  long speeds[64] = {0};
+  long fastest = 0;
   for (int core = 0; core < 64; ++core) {
     if (!CPU_ISSET(core, allowed)) continue;
-    if (atomic_load(&used_cores) & (UINT64_C(1) << core)) continue;
-    const long frequency = max_frequency(core);
-    if (frequency > best_frequency) {
-      best = core;
-      best_frequency = frequency;
-    }
+    speeds[core] = core_speed(core);
+    if (speeds[core] > fastest) fastest = speeds[core];
   }
-  if (best < 0) return -1;
-  const uint64_t bit = UINT64_C(1) << best;
-  if (atomic_fetch_or(&used_cores, bit) & bit) return take_fast_core(allowed);
-  return best;
+  for (;;) {
+    int best = -1;
+    const uint64_t used = atomic_load(&used_cores);
+    for (int core = 0; core < 64; ++core) {
+      if (!CPU_ISSET(core, allowed) || (used & (UINT64_C(1) << core))) continue;
+      if (speeds[core] * 4 < fastest * 3) continue;
+      if (best < 0 || speeds[core] < speeds[best]) best = core;
+    }
+    if (best < 0) return -1;
+    const uint64_t bit = UINT64_C(1) << best;
+    if (!(atomic_fetch_or(&used_cores, bit) & bit)) return best;
+  }
 }
 
 static void move_near(core_share *share, struct guest_thread *thread) {
@@ -95,7 +134,10 @@ static void move_near(core_share *share, struct guest_thread *thread) {
   CPU_SET(share->core, &core);
   if (sched_setaffinity(thread->id, sizeof(core), &core) != 0) return;
   thread->is_near = true;
-  if (share->near_count++ == 0) pthread_cond_signal(&share->changed);
+  if (share->near_count++ == 0) {
+    sched_setaffinity(share->supervisor, sizeof(core), &core);
+    pthread_cond_signal(&share->changed);
+  }
 }
 
 static void let_go(core_share *share, struct guest_thread *thread) {
@@ -103,8 +145,10 @@ static void let_go(core_share *share, struct guest_thread *thread) {
   sched_setaffinity(thread->id, sizeof(share->supervisor_cores),
                     &share->supervisor_cores);
   thread->is_near = false;
-  thread->calls = 0;
-  --share->near_count;
+  if (--share->near_count == 0) {
+    sched_setaffinity(share->supervisor, sizeof(share->supervisor_cores),
+                      &share->supervisor_cores);
+  }
 }
 
 // Lets go of threads that stopped making calls. The supervisor can't do this,
@@ -125,14 +169,17 @@ static void *release_computing_threads(void *argument) {
       until.tv_nsec -= 1000000000;
       ++until.tv_sec;
     }
-    while (!share->stopping && pthread_cond_timedwait(&share->changed, &share->mutex, &until) == 0) {
+    while (!share->stopping && pthread_cond_timedwait(&share->changed,
+                                                      &share->mutex,
+                                                      &until) == 0) {
     }
     const uint64_t now = now_ns();
     for (int i = 0; i < MAX_THREADS; ++i) {
       struct guest_thread *thread = &share->threads[i];
       if (thread->is_near && !thread->is_waiting &&
-          now - thread->last_reply > COMPUTING_NS) {
+          now > thread->last_reply + COMPUTING_NS) {
         let_go(share, thread);
+        thread->calls = 0;
       }
     }
   }
@@ -151,24 +198,19 @@ core_share *core_share_create(void) {
   pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
   pthread_cond_init(&share->changed, &attributes);
   pthread_condattr_destroy(&attributes);
+  share->supervisor = gettid();
+  share->is_trying = true;
+  share->use_ns = MIN_USE_NS;
+  share->core = take_core(&share->supervisor_cores);
   const int error = pthread_create(&share->releaser, NULL,
                                    release_computing_threads, share);
   if (error != 0) {
+    if (share->core >= 0) {
+      atomic_fetch_and(&used_cores, ~(UINT64_C(1) << share->core));
+    }
     free(share);
     errno = error;
     return NULL;
-  }
-
-  // Without a core of its own, this does nothing.
-  share->core = take_fast_core(&share->supervisor_cores);
-  if (share->core >= 0) {
-    cpu_set_t core;
-    CPU_ZERO(&core);
-    CPU_SET(share->core, &core);
-    if (sched_setaffinity(0, sizeof(core), &core) != 0) {
-      atomic_fetch_and(&used_cores, ~(UINT64_C(1) << share->core));
-      share->core = -1;
-    }
   }
   return share;
 }
@@ -184,8 +226,6 @@ void core_share_destroy(core_share *share) {
   pthread_mutex_unlock(&share->mutex);
   pthread_join(share->releaser, NULL);
   if (share->core >= 0) {
-    sched_setaffinity(0, sizeof(share->supervisor_cores),
-                      &share->supervisor_cores);
     atomic_fetch_and(&used_cores, ~(UINT64_C(1) << share->core));
   }
   pthread_cond_destroy(&share->changed);
@@ -205,52 +245,81 @@ static struct guest_thread *find_thread(core_share *share, pid_t id) {
   return oldest;
 }
 
-// Threads that share the core take turns, so a round takes as long as all of
-// them together. That's only better for a thread if it's still shorter than
-// being elsewhere, where calls take longer but it doesn't have to wait.
-static bool fits(const core_share *share, const struct guest_thread *added,
-                 const struct guest_thread *removed) {
-  uint64_t round = added->gap + NEAR_CALL_NS;
-  uint64_t shortest_gap = added->gap;
-  for (int i = 0; i < MAX_THREADS; ++i) {
-    const struct guest_thread *thread = &share->threads[i];
-    if (!thread->is_near || thread == removed) continue;
-    round += thread->gap + NEAR_CALL_NS;
-    if (thread->gap < shortest_gap) shortest_gap = thread->gap;
+static void use(core_share *share, enum placement placement) {
+  // The threads that belong on the core move there when they make a call.
+  if (placement < share->placement) {
+    for (int i = 0; i < MAX_THREADS; ++i) {
+      if (share->threads[i].is_near) let_go(share, &share->threads[i]);
+    }
   }
-  return round <= shortest_gap + FAR_CALL_NS;
+  share->placement = placement;
+  share->calls = 0;
+  share->busy_ns = 0;
+}
+
+static void choose_placement(core_share *share, uint64_t now) {
+  const uint64_t since_last = now - share->last_call;
+  share->last_call = now;
+  if (since_last > COMPUTING_NS) return;
+  ++share->calls;
+  share->busy_ns += since_last;
+  if (!share->is_trying) {
+    if (share->busy_ns < share->use_ns) return;
+    share->is_trying = true;
+    share->best_rate = 0;
+    use(share, NO_THREADS);
+    return;
+  }
+  if (share->busy_ns < TRIAL_NS) return;
+  const double rate = (double)share->calls / (double)share->busy_ns;
+  // Moving threads has to be clearly better than leaving them alone.
+  const enum placement previous = share->best;
+  static _Thread_local enum placement leader;
+  if (share->placement == NO_THREADS || rate > share->best_rate * 1.1) {
+    share->best_rate = rate;
+    leader = share->placement;
+  }
+  if (share->placement + 1 < PLACEMENTS) {
+    use(share, share->placement + 1);
+    return;
+  }
+  share->best = leader;
+  share->is_trying = false;
+  if (leader != previous) {
+    share->use_ns = MIN_USE_NS;
+  } else if (share->use_ns < MAX_USE_NS) {
+    share->use_ns *= 2;
+  }
+  use(share, leader);
 }
 
 void core_share_call(core_share *share, pid_t id) {
   if (share->core < 0) return;
   const uint64_t now = now_ns();
   pthread_mutex_lock(&share->mutex);
+  choose_placement(share, now);
+
   struct guest_thread *thread = find_thread(share, id);
   thread->is_waiting = true;
   const uint64_t gap = now - thread->last_reply;
-  if (thread->last_reply == 0 || gap > COMPUTING_NS) {
+  if (gap > COMPUTING_NS) {
     thread->calls = 0;
   } else {
     thread->gap = thread->calls == 0 ? gap : (thread->gap * 7 + gap) / 8;
     if (thread->calls < CALLS_BEFORE_MOVE) ++thread->calls;
   }
 
-  if (!thread->is_near && thread->calls == CALLS_BEFORE_MOVE) {
-    if (share->near_count == 0 || fits(share, thread, NULL)) {
-      move_near(share, thread);
-    } else {
-      // It may be a better use of the core than the thread that calls the least.
-      struct guest_thread *slowest = NULL;
-      for (int i = 0; i < MAX_THREADS; ++i) {
-        struct guest_thread *other = &share->threads[i];
-        if (other->is_near && (slowest == NULL || other->gap > slowest->gap)) {
-          slowest = other;
-        }
-      }
-      if (slowest->gap > 2 * thread->gap && fits(share, thread, slowest)) {
-        let_go(share, slowest);
+  if (!thread->is_near && thread->calls == CALLS_BEFORE_MOVE &&
+      share->placement != NO_THREADS) {
+    if (share->placement == BUSIEST_THREAD && share->near_count > 0) {
+      struct guest_thread *other = share->threads;
+      while (!other->is_near) ++other;
+      if (thread->gap < other->gap / 2) {
+        let_go(share, other);
         move_near(share, thread);
       }
+    } else {
+      move_near(share, thread);
     }
   }
   pthread_mutex_unlock(&share->mutex);

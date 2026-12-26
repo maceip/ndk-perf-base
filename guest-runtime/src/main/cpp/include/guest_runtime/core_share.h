@@ -25,13 +25,14 @@ extern "C" {
 
 typedef struct core_share core_share;
 
-// Moves the calling thread to a fast core that no other core_share in this
-// process uses, and keeps it there. All functions except core_share_destroy()
-// have to be called on this thread. Returns NULL and sets errno if there isn't
-// enough memory.
+// Reserves a core for the calling thread and the guest threads that it answers.
+// Nothing moves until a guest thread makes several calls in quick succession.
+// Every core_share in a process uses a different core, and does nothing if there
+// is none left. Returns NULL and sets errno if there isn't enough memory.
+// Use it only on this thread.
 core_share *core_share_create(void);
 
-// Lets go of all threads. Call this on the thread that created it.
+// Lets go of all threads.
 void core_share_destroy(core_share *share);
 
 // A guest thread made a call, and is waiting for the reply.
