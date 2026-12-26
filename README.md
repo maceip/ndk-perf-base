@@ -19,12 +19,16 @@ wizard in Android Studio. The differences are:
 - Enables Kotlin's experimental language features. `LanguageFeaturesTest` has
   working examples
 - Compiles release builds for link-time optimization
-- Adds a matrix multiply that picks between SME2 and NEON when it runs, and
-  `HintSession`, which tells Android how long repeating work is allowed to take
+- The app is a canvas that recognizes the digit you draw on it. It draws with
+  Vulkan on its own thread, and tells Android how long each frame is allowed to
+  take
+- Adds a matrix multiply that picks between SME2 and NEON when it runs. The
+  digit network uses it
 - Adds native benchmarks. Run them on a connected arm64 device with
   `./benchmark.sh`
 
 The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
+Drawing needs Vulkan 1.3; without it, the app says so.
 
 You should change the following after forking this template:
 
@@ -33,10 +37,27 @@ You should change the following after forking this template:
 2. Update the `groupId` and `applicationId`. `git grep com.example` and
    `git grep -i myapplication` to find places to update. You'll also need to
    rename and `com/example/myapplication` directories to match your new IDs, and
-   update the argument to `env->FindClass` in `JNI_OnLoad`.
+   update the argument to `env->FindClass` and the signature of `create` in
+   `JNI_OnLoad`.
 3. Update the CMake `project` name in `CMakeLists.txt`.
 4. (Optional) Relicense the project if you don't want your code covered by Zero
    Clause BSD.
+
+## Changing the shaders or the network
+
+The compiled shaders and the trained network are checked in, so building the app
+doesn't need any extra tools. After changing a file in `app/src/main/cpp/shaders`
+run `tools/compile_shaders.sh`. To train the network again, run
+`uv run tools/train_digits.py`. It learns from
+[MNIST](https://github.com/cvdfoundation/mnist) and from
+[Pen-Based Recognition of Handwritten Digits](https://archive.ics.uci.edu/dataset/81/pen+based+recognition+of+handwritten+digits)
+by E. Alpaydin and F. Alimoglu (CC BY 4.0), which the test samples are from too.
+
+To check for mistakes in how the app uses Vulkan, put
+`libVkLayer_khronos_validation.so` from the
+[Vulkan validation layers](https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases)
+in `app/src/debug/jniLibs/arm64-v8a`. Debug builds use it if it's there, and it
+writes to logcat.
 
 ## How to use this template in Android Studio
 

@@ -63,7 +63,10 @@ DigitImage draw_digit_image(std::span<const Segment> segments) {
             length_squared > 0.0f
                 ? std::clamp((px * dx + py * dy) / length_squared, 0.0f, 1.0f)
                 : 0.0f;
-        const float distance = std::hypot(px - along * dx, py - along * dy);
+        const float ox = px - along * dx;
+        const float oy = py - along * dy;
+        // Unlike std::hypot, this compiles to a single instruction.
+        const float distance = std::sqrt(ox * ox + oy * oy);
         const float ink = std::clamp(kRadius + 0.5f - distance, 0.0f, 1.0f);
         float& value = image[row * kDigitImageSize + col];
         value = std::max(value, ink);

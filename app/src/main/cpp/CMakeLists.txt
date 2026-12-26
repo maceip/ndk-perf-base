@@ -42,7 +42,7 @@ target_compile_options(app_impl
 )
 
 # If you change the name of the library, remember to update the
-# System.loadLibrary call in MainActivity.kt.
+# System.loadLibrary call in DigitCanvas.kt.
 add_library(app SHARED $<TARGET_OBJECTS:app_impl>)
 target_link_libraries(app PRIVATE android log vulkan)
 target_link_options(app
