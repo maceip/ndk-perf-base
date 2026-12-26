@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
@@ -87,11 +88,12 @@ class MainActivityTest {
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
         )) {
-            activityRule.scenario.onActivity { it.requestedOrientation = orientation }
+            rotate(orientation)
             waitForInk(expected = true)
         }
 
         onView(withId(R.id.clear)).perform(click())
+        waitForText(R.id.digit, "")
         waitForInk(expected = false)
     }
 
@@ -150,6 +152,20 @@ class MainActivityTest {
             onScreen.drop(1).forEach { touch(MotionEvent.ACTION_MOVE, start, it) }
             touch(MotionEvent.ACTION_UP, start, onScreen.last())
         }
+    }
+
+    /** Returns once the screen has turned, which has to be to a different side than it's on now. */
+    private fun rotate(orientation: Int) {
+        val before = rotation()
+        activityRule.scenario.onActivity { it.requestedOrientation = orientation }
+        waitUntil { if (rotation() == before) "The screen didn't rotate" else null }
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun rotation(): Int {
+        var rotation = -1
+        activityRule.scenario.onActivity { rotation = it.findViewById<View>(R.id.drawing).display?.rotation ?: -1 }
+        return rotation
     }
 
     private fun touch(action: Int, start: Long, point: Point) {

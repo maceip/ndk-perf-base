@@ -48,6 +48,11 @@ android {
         }
     }
 
+    testOptions {
+        // Touches that arrive during a system animation, such as rotating the screen, get lost.
+        animationsDisabled = true
+    }
+
     buildFeatures {
         prefab = true
         viewBinding = true
