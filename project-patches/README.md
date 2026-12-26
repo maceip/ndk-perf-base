@@ -23,3 +23,7 @@ Medians in ms of 21 alternating runs on a Pixel 11 Pro XL, pinned to CPU 5, in t
 Still to do: run TAWC's tests on a phone with these patches, and measure the second one.
 
 The patches are under TAWC's MIT licence, in `tawc/LICENSE.MIT`.
+
+## Shroot
+
+No patch. Version 1.2.0 (`c18a372`) already answers many calls inside the guest's own thread or over shared memory, spins briefly before it sleeps, and asks the kernel for same-core wake-ups. Keeping the guest on the supervisor's core, as `core_share` does, would work against that spinning. This comes from reading its code and documents, not from measuring it.
