@@ -44,6 +44,14 @@ class HintSession {
   // Whether the device accepted the session.
   bool active() const { return session_ != nullptr; }
 
+  void set_target(std::chrono::nanoseconds target) {
+    if (__builtin_available(android 33, *)) {
+      if (session_ != nullptr) {
+        APerformanceHint_updateTargetWorkDuration(session_, target.count());
+      }
+    }
+  }
+
   // Returns false if there is no active session or the report was rejected.
   bool report(std::chrono::nanoseconds actual) {
     if (__builtin_available(android 33, *)) {

@@ -74,8 +74,11 @@ void matmul(const float* a, const float* b, float* c, size_t rows, size_t inner,
   // Starting up the SME unit costs more than a tiny multiply saves. On a Tensor
   // G6, NEON is twice as fast at 8x8 and SME2 is about twice as fast at 12x12.
   constexpr size_t kMinSme2Work = 1000;
+  // SME2 takes as long for one row as for a whole vector of them. With 4 rows
+  // or fewer, NEON is faster or about the same however big the rest is.
+  constexpr size_t kMinSme2Rows = 5;
   static const bool has_sme2 = cpu_has_sme2();
-  if (has_sme2 && rows * inner * cols >= kMinSme2Work) {
+  if (has_sme2 && rows >= kMinSme2Rows && rows * inner * cols >= kMinSme2Work) {
     matmul_sme2(a, b, c, rows, inner, cols);
   } else {
     matmul_neon(a, b, c, rows, inner, cols);

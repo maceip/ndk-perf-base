@@ -22,7 +22,7 @@ DigitImage draw_digit_image(std::span<const Segment> segments) {
   float weight = 0.0f;
   float center_x = 0.0f;
   float center_y = 0.0f;
-  for (const Segment &s : segments) {
+  for (const Segment& s : segments) {
     left = std::min({left, s.x0, s.x1});
     right = std::max({right, s.x0, s.x1});
     top = std::min({top, s.y0, s.y1});
@@ -41,7 +41,7 @@ DigitImage draw_digit_image(std::span<const Segment> segments) {
     return static_cast<size_t>(
         std::clamp(position, 0.0f, static_cast<float>(kDigitImageSize)));
   };
-  for (const Segment &s : segments) {
+  for (const Segment& s : segments) {
     const float x0 = (s.x0 - center_x) * scale + kMiddle;
     const float y0 = (s.y0 - center_y) * scale + kMiddle;
     const float x1 = (s.x1 - center_x) * scale + kMiddle;
@@ -65,7 +65,7 @@ DigitImage draw_digit_image(std::span<const Segment> segments) {
                 : 0.0f;
         const float distance = std::hypot(px - along * dx, py - along * dy);
         const float ink = std::clamp(kRadius + 0.5f - distance, 0.0f, 1.0f);
-        float &value = image[row * kDigitImageSize + col];
+        float& value = image[row * kDigitImageSize + col];
         value = std::max(value, ink);
       }
     }

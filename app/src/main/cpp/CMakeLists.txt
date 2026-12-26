@@ -21,8 +21,12 @@ find_package(junit-gtest REQUIRED CONFIG)
 # library.
 add_library(app_impl OBJECT
   app.cpp
+  digit_canvas.cpp
+  digit_image.cpp
+  digit_network.cpp
   matmul.cpp
   matmul_sme2.cpp
+  renderer.cpp
 )
 target_include_directories(app_impl PUBLIC include)
 target_compile_features(app_impl PUBLIC cxx_std_20)
@@ -31,11 +35,16 @@ target_compile_options(app_impl
     -Wall
     -Wextra
     -Werror
+    # Vulkan's structs have a lot of fields that are fine to leave at zero.
+    -Wno-missing-designated-field-initializers
+    # For #embed.
+    -Wno-c23-extensions
 )
 
 # If you change the name of the library, remember to update the
 # System.loadLibrary call in MainActivity.kt.
 add_library(app SHARED $<TARGET_OBJECTS:app_impl>)
+target_link_libraries(app PRIVATE android log vulkan)
 target_link_options(app
   PRIVATE
     -Wl,--version-script,${CMAKE_SOURCE_DIR}/libapp.map.txt
@@ -58,6 +67,8 @@ target_link_libraries(app_tests
     googletest::gmock
     junit-gtest::junit-gtest
     android
+    log
+    vulkan
 )
 
 # Off by default so that normal builds don't have to download Google Benchmark.
@@ -77,5 +88,6 @@ if(APP_BENCHMARKS)
 
   add_executable(app_benchmarks app_benchmark.cpp $<TARGET_OBJECTS:app_impl>)
   target_compile_features(app_benchmarks PRIVATE cxx_std_20)
-  target_link_libraries(app_benchmarks PRIVATE benchmark::benchmark_main android)
+  target_link_libraries(app_benchmarks PRIVATE
+    benchmark::benchmark_main android log vulkan)
 endif()
