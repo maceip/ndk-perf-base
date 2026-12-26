@@ -5,6 +5,12 @@ set(CLANG_TIDY_PATH
   "${ANDROID_TOOLCHAIN_ROOT}/bin/clang-tidy${ANDROID_TOOLCHAIN_SUFFIX}")
 set(CMAKE_CXX_CLANG_TIDY ${CLANG_TIDY_PATH} "-checks=android-*")
 
+# Link-time optimization only happens if the objects are compiled for it too, so
+# this has to be both a compile and a link option. Debug builds skip it to stay
+# fast to build and easy to step through.
+add_compile_options($<$<NOT:$<CONFIG:Debug>>:-flto>)
+add_link_options($<$<NOT:$<CONFIG:Debug>>:-flto>)
+
 find_package(googletest REQUIRED CONFIG)
 find_package(junit-gtest REQUIRED CONFIG)
 
@@ -28,7 +34,6 @@ target_compile_options(app_impl
 add_library(app SHARED $<TARGET_OBJECTS:app_impl>)
 target_link_options(app
   PRIVATE
-    -flto
     -Wl,--version-script,${CMAKE_SOURCE_DIR}/libapp.map.txt
 )
 set_target_properties(app
