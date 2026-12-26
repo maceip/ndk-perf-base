@@ -1,0 +1,271 @@
+From c54baadbc78d6448118c973528af11a2901a9f29 Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 14:19:50 -0500
+Subject: [PATCH 3/3] tawcroot: test that remembered directories don't outlive
+ a change
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tawcroot/tests/hosted/test_path_fuzz.c      | 160 +++++++++++++++++++-
+ tawcroot/tests/hosted/test_path_translate.c |  65 ++++++++
+ 2 files changed, 224 insertions(+), 1 deletion(-)
+
+diff --git a/tawcroot/tests/hosted/test_path_fuzz.c b/tawcroot/tests/hosted/test_path_fuzz.c
+index c4602a8..9e89aea 100644
+--- a/tawcroot/tests/hosted/test_path_fuzz.c
++++ b/tawcroot/tests/hosted/test_path_fuzz.c
+@@ -97,9 +97,15 @@ static int kernel_open(int root_fd, const char *path, int flags)
+ 	return fd < 0 ? -errno : (int)fd;
+ }
+ 
++/* A shell may use openat2 on Android, where an app's filter kills it:
++ * define TAWCROOT_FUZZ_OPENAT2 for tests that only run in a shell. */
++#if defined(__ANDROID__) && !defined(TAWCROOT_FUZZ_OPENAT2)
++# define NO_REFERENCE 1
++#endif
++
+ test(path_walk_matches_kernel_resolver)
+ {
+-#if defined(__ANDROID__)
++#ifdef NO_REFERENCE
+ 	printf("    skipping (openat2: not on every Android kernel)\n");
+ 	return;
+ #else
+@@ -174,6 +180,158 @@ static int under(const char *host, const char *prefix)
+ 					strlen(prefix));
+ }
+ 
++#ifndef NO_REFERENCE
++/* One change of the tree: two directories trade places, or one makes way
++ * for a link (to where it went, or anywhere) until the next change puts
++ * it back. What they hold stays, so the names in paths keep meaning. */
++static void random_change(TestCtx *test_ctx, const char *root, int *swapped)
++{
++	static const char *const targets[] = {
++		"/away", "../away", "away", "/c", "../b/a", ".", "..", "/missing",
++	};
++	char p[4400], q[4400];
++	snprintf(q, sizeof q, "%s/away", root);
++	if (*swapped >= 0) {
++		snprintf(p, sizeof p, "%s/%s", root, g_dirs[*swapped]);
++		test_int_eq(unlink(p), 0);
++		test_int_eq(rename(q, p), 0);
++		*swapped = -1;
++		return;
++	}
++	unsigned d = rnd(N_OF(g_dirs));
++	snprintf(p, sizeof p, "%s/%s", root, g_dirs[d]);
++	if (rnd(2)) {
++		test_int_eq(rename(p, q), 0);
++		test_int_eq(symlink(targets[rnd(N_OF(targets))], p), 0);
++		*swapped = (int)d;
++		return;
++	}
++	unsigned o = rnd(N_OF(g_dirs));
++	char t[4400];
++	snprintf(t, sizeof t, "%s/%s", root, g_dirs[o]);
++	/* Not a directory and one inside it. */
++	if (under(p, t) || under(t, p)) return;
++	test_int_eq(rename(p, q), 0);
++	test_int_eq(rename(t, p), 0);
++	test_int_eq(rename(q, t), 0);
++}
++#endif
++
++/* What the walk remembers of a tree must not outlive a change to it. A
++ * small set of paths, so that they are remembered, from the root, the cwd
++ * and a dirfd. */
++test(path_walk_matches_kernel_while_tree_changes)
++{
++#ifdef NO_REFERENCE
++	printf("    skipping (openat2: not on every Android kernel)\n");
++	return;
++#else
++	static const char *const names[] = {
++		"..", "a", "b", "c", "a", "b", "c", "a", "b", "f", "l0", "l1",
++		"away", "usr", ".",
++	};
++	enum { TREES = 12, PATHS = 60, STEPS = 6000 };
++	static char paths[PATHS][256];
++	int compared = 0, opened = 0;
++	for (int t = 0; t < TREES; t++) {
++		g_rng = 0xa0761d6478bd642full * (uint64_t)(t + 1);
++		th_view v;
++		th_setup(&v, "fuzz-change");
++		random_tree(test_ctx, v.root);
++		int root_fd = open(v.root, O_PATH | O_DIRECTORY | O_CLOEXEC);
++		test_true(root_fd >= 0);
++		int probe = kernel_open(root_fd, "/", 0);
++		if (probe < 0) {
++			printf("    skipping (no openat2: %d)\n", probe);
++			test_int_eq(close(root_fd), 0);
++			th_teardown(&v);
++			return;
++		}
++		test_int_eq(close(probe), 0);
++		for (int i = 0; i < PATHS; i++)
++			random_path(paths[i], sizeof paths[i], names, N_OF(names),
++				    7, i % 3 == 0);
++
++		int bad = 0, swapped = -1, dirfd = -1;
++		for (int i = 0; i < STEPS && bad < 5; i++) {
++			if (rnd(12) == 0)
++				random_change(test_ctx, v.root, &swapped);
++			char p[4400];
++			if (dirfd < 0 || rnd(40) == 0) {
++				/* Through a link is fine: the kernel names both
++				 * without it. */
++				if (dirfd >= 0) close(dirfd);
++				snprintf(p, sizeof p, "%s/%s", v.root,
++					 g_dirs[rnd(N_OF(g_dirs))]);
++				dirfd = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC);
++				if (dirfd >= 0 && chdir(p) != 0) continue;
++			}
++			const char *path = paths[rnd(PATHS)];
++			if (!path[0]) continue;
++			int nofollow = rnd(2) ? O_NOFOLLOW : 0;
++			tawcroot_path_mode mode = nofollow
++				? TAWCROOT_PATH_NOFOLLOW : TAWCROOT_PATH_FOLLOW;
++			int use_dirfd = path[0] != '/' && dirfd >= 0 && rnd(2);
++
++			char base[4096] = "", full[4400], suffix[4096], abs[8192];
++			tawcroot_path_result r;
++			if (use_dirfd) {
++				if (tawcroot_fd_to_guest_abs(dirfd, abs,
++							     sizeof abs) < 0)
++					continue;
++				snprintf(base, sizeof base, "%s", abs);
++				size_t kept;
++				test_int_eq(tawcroot_path_join_lifted(
++					abs, sizeof abs, path, &kept), 0);
++				r = tawcroot_path_translate_lifted(
++					abs, kept, suffix, sizeof suffix, mode,
++					TAWCROOT_PATH_INTENT_READ);
++			} else {
++				if (path[0] != '/') {
++					char cwd[4096];
++					if (!getcwd(cwd, sizeof cwd) ||
++					    !under(cwd, v.root))
++						continue;
++					snprintf(base, sizeof base, "%s",
++						 cwd + strlen(v.root));
++				}
++				r = tawcroot_path_translate(
++					path, suffix, sizeof suffix, mode,
++					TAWCROOT_PATH_INTENT_READ);
++			}
++			snprintf(full, sizeof full, "%s/%s", base, path);
++			int want = kernel_open(root_fd, full, nofollow);
++			int got = (int)r.err;
++			if (!r.err) {
++				got = open_route(&r, suffix, O_NOFOLLOW);
++				if (got < 0) got = -errno;
++			}
++			struct stat ws, gs;
++			int same = want < 0 || got < 0
++				? want == got
++				: fstat(want, &ws) == 0 && fstat(got, &gs) == 0 &&
++				  ws.st_dev == gs.st_dev && ws.st_ino == gs.st_ino;
++			if (!same) {
++				printf("    tree %d step %d %s%s: kernel %d, got %d "
++				       "via \"%s\"\n", t, i, full,
++				       nofollow ? " (nofollow)" : "", want, got,
++				       r.err ? "" : suffix);
++				bad++;
++			}
++			opened += want >= 0;
++			compared++;
++			if (want >= 0) close(want);
++			if (got >= 0) close(got);
++		}
++		test_int_eq(bad, 0);
++		if (dirfd >= 0) close(dirfd);
++		test_int_eq(close(root_fd), 0);
++		th_teardown(&v);
++	}
++	test_true(opened > compared / 10 && opened < compared * 9 / 10);
++#endif
++}
++
+ test(path_walk_stays_in_view)
+ {
+ 	enum { TREES = 8, PATHS = 3000 };
+diff --git a/tawcroot/tests/hosted/test_path_translate.c b/tawcroot/tests/hosted/test_path_translate.c
+index 5f98d5c..3232460 100644
+--- a/tawcroot/tests/hosted/test_path_translate.c
++++ b/tawcroot/tests/hosted/test_path_translate.c
+@@ -473,6 +473,71 @@ test(translate_readlink_counts)
+ 	th_teardown(&v);
+ }
+ 
++static int g_statxs;
++static bool count_walk_hook(long nr, const long args[6], long *ret)
++{
++	(void)args;
++	(void)ret;
++	if (nr == TAWC_SYS_readlinkat) g_readlinks++;
++	if (nr == TAWC_SYS_statx) g_statxs++;
++	return false;
++}
++
++/* A directory wanted twice is remembered and costs one statx from then
++ * on; one that was replaced is walked again. */
++test(translate_remembers_directories)
++{
++	th_view v;
++	th_setup(&v, "xlate-remember");
++	mkdirs(test_ctx, &v, "a/b/c/d");
++	mkdirs(test_ctx, &v, "a/e/c/d");
++	tawcroot_test_raw_hook = count_walk_hook;
++	static const struct {
++		int readlinks, statxs;
++		const char *suffix;
++	} T[] = {
++		{ 5, 0, "a/b/c/d/leaf" },   /* wanted once: only walked */
++		{ 5, 1, "a/b/c/d/leaf" },   /* twice: learned */
++		{ 1, 1, "a/b/c/d/leaf" },
++		{ 1, 1, "a/b/c/d/leaf" },
++		/* a/b is a link to a/e now. */
++		{ 6, 2, "a/e/c/d/leaf" },
++		{ 6, 2, "a/e/c/d/leaf" },
++	};
++	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
++		char out[4096], p[4300], q[4300];
++		if (i == 4) {
++			snprintf(p, sizeof p, "%s/a/b", v.root);
++			snprintf(q, sizeof q, "%s/a/old", v.root);
++			test_int_eq(rename(p, q), 0);
++			mklink(test_ctx, &v, "e", "a/b");
++		}
++		g_readlinks = g_statxs = 0;
++		tawcroot_path_result r = tawcroot_path_translate(
++			"/a/b/c/d/leaf", out, sizeof out, F, R);
++		test_int_eq(r.err, 0);
++		test_str_eq(out, T[i].suffix);
++		if (i < 4) {
++			test_int_eq(g_readlinks, T[i].readlinks);
++			test_int_eq(g_statxs, T[i].statxs);
++		}
++	}
++
++	/* The part of a path the kernel names is not walked at all. */
++	char p[4300], out[4096];
++	snprintf(p, sizeof p, "%s/a/old/c", v.root);
++	test_int_eq(chdir(p), 0);
++	g_readlinks = g_statxs = 0;
++	tawcroot_path_result r = tawcroot_path_translate(
++		"leaf", out, sizeof out, N, R);
++	test_int_eq(r.err, 0);
++	test_str_eq(out, "a/old/c/leaf");
++	test_int_eq(g_readlinks, 0);
++	test_int_eq(g_statxs, 0);
++	tawcroot_test_raw_hook = NULL;
++	th_teardown(&v);
++}
++
+ /* Memoized links that loop still ELOOP instead of spinning. */
+ test(translate_memoized_link_loop_is_eloop)
+ {
+-- 
+2.54.0 (Apple Git-157)
+
