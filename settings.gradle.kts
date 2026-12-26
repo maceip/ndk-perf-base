@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("native-checks")
     repositories {
         gradlePluginPortal()
         google()
