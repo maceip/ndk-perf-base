@@ -1,12 +1,55 @@
-// A program that prints what it was started with.
+// The guest in the device tests. Without a known argument, it prints what it was
+// started with.
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/auxv.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "guest_runtime/guest_frame.h"
+
 extern char **environ;
+
+static void *compute(void *unused) {
+  for (volatile unsigned i = 0;; ++i) {
+  }
+  return unused;
+}
+
+// One thread computes and another only waits. Prints the ID of the first.
+static int spin(void) {
+  pthread_t thread;
+  pthread_create(&thread, NULL, compute, NULL);
+  printf("%d\n", pthread_gettid_np(thread));
+  fflush(stdout);
+  pause();
+  return 0;
+}
+
+// Fills a frame with a color each time it reads "frame color". The frames are
+// descriptors 3, 4 and so on. Prints how many microseconds that took.
+static int draw(char **argv) {
+  const size_t size = strtoul(argv[2], NULL, 10);
+  int frame;
+  unsigned color;
+  while (scanf("%d %x", &frame, &color) == 2) {
+    unsigned *pixels = guest_frame_map(3 + frame, size);
+    if (pixels == MAP_FAILED) return 1;
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    if (guest_frame_begin(3 + frame) != 0) return 2;
+    for (size_t i = 0; i < size / 4; ++i) pixels[i] = color;
+    if (guest_frame_end(3 + frame) != 0) return 3;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    munmap(pixels, size);
+    printf("%ld\n", (end.tv_sec - start.tv_sec) * 1000000 + (end.tv_nsec - start.tv_nsec) / 1000);
+    fflush(stdout);
+  }
+  return 0;
+}
 
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "quiet") == 0) return 0;
@@ -18,6 +61,8 @@ int main(int argc, char **argv) {
     while ((size = read(0, data, sizeof(data))) > 0) write(1, data, (size_t)size);
     return 0;
   }
+  if (argc > 1 && strcmp(argv[1], "spin") == 0) return spin();
+  if (argc > 1 && strcmp(argv[1], "draw") == 0) return draw(argv);
   char directory[512];
   printf("directory %s\n", getcwd(directory, sizeof(directory)));
   printf("page size %lu\n", getauxval(AT_PAGESZ));
