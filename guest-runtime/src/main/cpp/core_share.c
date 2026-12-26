@@ -12,8 +12,14 @@
 #include <time.h>
 #include <unistd.h>
 
-// A thread that hasn't made a call for this long is computing.
+// A thread whose calls are further apart than this doesn't make a lot of them.
 #define COMPUTING_NS 1000000
+
+// How long a thread has to go without calls before it may leave the core. If
+// this is short, threads also leave when another app used the core for a moment.
+// The core then lowers its clock speed, and takes about 200 ms to raise it again.
+#define LET_GO_NS 5000000
+#define LET_GO_CHECK_NS 10000000
 
 // How many calls in quick succession a thread has to make before it's moved.
 #define CALLS_BEFORE_MOVE 4
@@ -106,8 +112,6 @@ static long core_speed(int core) {
 // because threads that only compute need the fastest one more. Returns -1 if
 // there is no core left.
 static int take_core(const cpu_set_t *allowed) {
-  const char *forced = getenv("CORE_SHARE_CORE");
-  if (forced) return atoi(forced);
   long speeds[64] = {0};
   long fastest = 0;
   for (int core = 0; core < 64; ++core) {
@@ -165,7 +169,7 @@ static void *release_computing_threads(void *argument) {
     }
     struct timespec until;
     clock_gettime(CLOCK_MONOTONIC, &until);
-    until.tv_nsec += 2 * COMPUTING_NS;
+    until.tv_nsec += LET_GO_CHECK_NS;
     if (until.tv_nsec >= 1000000000) {
       until.tv_nsec -= 1000000000;
       ++until.tv_sec;
@@ -178,7 +182,7 @@ static void *release_computing_threads(void *argument) {
     for (int i = 0; i < MAX_THREADS; ++i) {
       struct guest_thread *thread = &share->threads[i];
       if (thread->is_near && !thread->is_waiting &&
-          now > thread->last_reply + COMPUTING_NS) {
+          now > thread->last_reply + LET_GO_NS) {
         let_go(share, thread);
         thread->calls = 0;
       }
