@@ -17,9 +17,15 @@ android {
             // Linux programs for Android are built for these, and 32-bit ones can't run on new phones.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+        aarMetadata {
+            // Apps don't need the version that this is built with, which is the default.
+            minCompileSdk = 30
+        }
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_WEAK_API_DEFS=ON"
+                // This is all C, so apps can use it with any C++ library or none.
+                arguments += "-DANDROID_STL=none"
             }
         }
     }
