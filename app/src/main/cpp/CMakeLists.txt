@@ -73,10 +73,12 @@ target_link_libraries(app_tests
 )
 
 # Off by default so that normal builds don't have to download Google Benchmark.
-# benchmark.sh turns this on.
+# The nativeBenchmark build type turns this on.
 option(APP_BENCHMARKS "Build the native benchmarks" OFF)
 if(APP_BENCHMARKS)
   include(FetchContent)
+  # Google Benchmark has its own idea of what clang-tidy should warn about.
+  set(CMAKE_CXX_CLANG_TIDY "")
   set(BENCHMARK_ENABLE_TESTING OFF)
   set(BENCHMARK_ENABLE_INSTALL OFF)
   FetchContent_Declare(benchmark
@@ -87,6 +89,7 @@ if(APP_BENCHMARKS)
   )
   FetchContent_MakeAvailable(benchmark)
 
+  set(CMAKE_CXX_CLANG_TIDY ${CLANG_TIDY_PATH} "-checks=android-*")
   add_executable(app_benchmarks app_benchmark.cpp $<TARGET_OBJECTS:app_impl>)
   target_compile_features(app_benchmarks PRIVATE cxx_std_20)
   target_link_libraries(app_benchmarks PRIVATE
