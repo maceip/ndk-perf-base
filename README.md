@@ -70,9 +70,10 @@ The digit network uses a single-row NEON kernel on arm64. Larger matrix
 multiplications can use SME2 when supported. The benchmarks include both
 network layer shapes and square matrices. Other architectures use portable C++.
 
-The separate [research branch](https://github.com/maceip/ndk-perf-base/tree/research/hyperbionic)
-preserves the Linux guest runtime, third-party patches, measurements and
-licenses. The template builds independently of that branch.
+The Linux guest runtime, third-party patches and device benchmarks now live in
+[Hyperbionic](https://github.com/rpmred/hyperbionic/tree/main/research/ndk-perf).
+The [research branch](https://github.com/maceip/ndk-perf-base/tree/research/hyperbionic)
+preserves the original runtime and patch history. The template builds independently.
 
 ## Checking native code before a release
 
