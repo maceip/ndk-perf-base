@@ -11,9 +11,6 @@ set(CMAKE_CXX_CLANG_TIDY ${CLANG_TIDY_PATH} "-checks=android-*")
 add_compile_options($<$<NOT:$<CONFIG:Debug>>:-flto>)
 add_link_options($<$<NOT:$<CONFIG:Debug>>:-flto>)
 
-find_package(googletest REQUIRED CONFIG)
-find_package(junit-gtest REQUIRED CONFIG)
-
 # The library sources are compiled as an OBJECT library rather than as a SHARED
 # library to avoid ODR issues with libc++_static when linking the tests. This is
 # similar to repackaging a static library as a shared library, but is the CMake
@@ -54,23 +51,33 @@ set_target_properties(app
     LINK_DEPENDS ${CMAKE_SOURCE_DIR}/libapp.map.txt
 )
 
-add_library(app_tests SHARED
-  digit_network_test.cpp
-  hint_session_test.cpp
-  matmul_test.cpp
-)
-target_compile_features(app_tests PRIVATE cxx_std_20)
-target_compile_options(app_tests PRIVATE -Wno-c23-extensions)
-target_link_libraries(app_tests
-  PRIVATE
-    $<TARGET_OBJECTS:app_impl>
-    googletest::gtest
-    googletest::gmock
-    junit-gtest::junit-gtest
-    android
-    log
-    vulkan
-)
+option(APP_SOFTWARE_RENDERER "Exercise the CPU fallback on Vulkan devices" OFF)
+if(APP_SOFTWARE_RENDERER)
+  target_compile_definitions(app_impl PRIVATE APP_SOFTWARE_RENDERER=1)
+endif()
+
+option(APP_NATIVE_TESTS "Build GoogleTest for instrumentation" OFF)
+if(APP_NATIVE_TESTS)
+  find_package(googletest REQUIRED CONFIG)
+  find_package(junit-gtest REQUIRED CONFIG)
+  add_library(app_tests SHARED
+    digit_network_test.cpp
+    hint_session_test.cpp
+    matmul_test.cpp
+  )
+  target_compile_features(app_tests PRIVATE cxx_std_20)
+  target_compile_options(app_tests PRIVATE -Wno-c23-extensions)
+  target_link_libraries(app_tests
+    PRIVATE
+      $<TARGET_OBJECTS:app_impl>
+      googletest::gtest
+      googletest::gmock
+      junit-gtest::junit-gtest
+      android
+      log
+      vulkan
+  )
+endif()
 
 # Off by default so that normal builds don't have to download Google Benchmark.
 # The nativeBenchmark build type turns this on.

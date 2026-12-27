@@ -28,6 +28,9 @@ android {
                 // Lets native code call APIs newer than minSdk behind __builtin_available checks,
                 // and makes it an error to call them without one.
                 arguments += "-DANDROID_WEAK_API_DEFS=ON"
+                if (providers.gradleProperty("forceSoftwareRenderer").orNull == "true") {
+                    arguments += "-DAPP_SOFTWARE_RENDERER=ON"
+                }
             }
         }
     }
@@ -106,13 +109,21 @@ nativeChecks {
     }
 }
 
+// Only instrumented variants need the native test library and its Prefab dependencies.
+// The native-checks plugin creates releaseCheck after the main DSL is evaluated.
+androidComponents.onVariants { variant ->
+    if (variant.buildType == "debug" || variant.buildType == "releaseCheck") {
+        variant.externalNativeBuild!!.arguments.add("-DAPP_NATIVE_TESTS=ON")
+        dependencies.add("${variant.name}Implementation", libs.androidx.test.ext.junit.gtest)
+        dependencies.add("${variant.name}Implementation", libs.googletest)
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.test.ext.junit.gtest)
-    implementation(libs.googletest)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)
