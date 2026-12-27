@@ -61,7 +61,9 @@ TEST_P(MatmulTest, Sme2) {
 
 // Sizes on, just below and just above the block sizes, plus empty ones.
 INSTANTIATE_TEST_SUITE_P(Shapes, MatmulTest,
-                         testing::Values(Shape{1, 1, 1}, Shape{3, 5, 7},
+                         testing::Values(Shape{1, 784, 128}, Shape{1, 128, 10},
+                                         Shape{1, 5, 31}, Shape{1, 0, 10},
+                                         Shape{1, 1, 1}, Shape{3, 5, 7},
                                          Shape{4, 8, 16}, Shape{16, 16, 64},
                                          Shape{15, 9, 63}, Shape{17, 9, 65},
                                          Shape{33, 31, 100}, Shape{64, 64, 64},

@@ -50,9 +50,5 @@ class MainActivity : AppCompatActivity() {
             binding.prompt.isVisible = digit == null
             binding.clear.isEnabled = digit != null
         }
-        canvas.isSupported.observe(this) { isSupported ->
-            binding.prompt.setText(if (isSupported) R.string.draw_a_digit else R.string.no_vulkan)
-            binding.clear.isVisible = isSupported
-        }
     }
 }

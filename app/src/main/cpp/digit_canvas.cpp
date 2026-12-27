@@ -6,6 +6,55 @@
 #include <utility>
 
 #include "digit_network.h"
+#include "rasterize.h"
+
+namespace {
+
+// ANativeWindow uses byte order RGBA. The SurfaceView is opaque.
+uint32_t rgba(const Color& color) {
+  const auto byte = [](float channel) {
+    return static_cast<uint32_t>(channel * 255.0f + 0.5f);
+  };
+  return byte(color[0]) | (byte(color[1]) << 8) | (byte(color[2]) << 16) |
+         0xff000000u;
+}
+
+void draw_software(ANativeWindow* window, std::span<const Segment> strokes,
+                   float radius, const Color& background, const Color& ink) {
+  ANativeWindow_Buffer buffer;
+  if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return;
+  if (buffer.format == WINDOW_FORMAT_RGBA_8888 ||
+      buffer.format == WINDOW_FORMAT_RGBX_8888) {
+    auto* pixels = static_cast<uint32_t*>(buffer.bits);
+    const auto paper = rgba(background);
+    const auto pen = rgba(ink);
+    for (int y = 0; y < buffer.height; ++y) {
+      std::fill_n(pixels + y * buffer.stride, buffer.width, paper);
+    }
+    const float x = buffer.width / 2.0f;
+    const float y = buffer.height / 2.0f;
+    for (const auto& s : strokes) {
+      rasterize({s.x0 + x, s.y0 + y, s.x1 + x, s.y1 + y}, radius, buffer.width,
+                buffer.height, [&](size_t row, size_t col, float coverage) {
+                  auto& pixel = pixels[row * buffer.stride + col];
+                  const float alpha = coverage * ink[3];
+                  if (alpha >= 1.0f) {
+                    pixel = pen;
+                  } else {
+                    Color blended{};
+                    for (int i = 0; i < 3; ++i) {
+                      const float old = ((pixel >> (i * 8)) & 255) / 255.0f;
+                      blended[i] = old + alpha * (ink[i] - old);
+                    }
+                    pixel = rgba(blended);
+                  }
+                });
+    }
+  }
+  ANativeWindow_unlockAndPost(window);
+}
+
+}  // namespace
 
 using Clock = std::chrono::steady_clock;
 
@@ -62,8 +111,9 @@ void DigitCanvas::run() {
   pthread_setname_np(pthread_self(), "DigitCanvas");
   ALooper* looper = ALooper_prepare(0);
   choreographer_ = AChoreographer_getInstance();
+#ifndef APP_SOFTWARE_RENDERER
   renderer_ = Renderer::create();
-  if (renderer_ == nullptr) listener_.on_unsupported();
+#endif
 
   // Until the refresh rate is known, aim for 60 Hz.
   hint_session_.emplace(std::chrono::nanoseconds(1'000'000'000 / 60));
@@ -86,7 +136,7 @@ void DigitCanvas::run() {
       new_window_ = false;
       window_adopted_.notify_all();
     }
-    if (dirty_ && window_ != nullptr && renderer_ != nullptr) request_frame();
+    if (dirty_ && window_ != nullptr) request_frame();
     lock.unlock();
     ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
     lock.lock();
@@ -122,7 +172,12 @@ void DigitCanvas::request_frame() {
 
 void DigitCanvas::on_frame() {
   frame_requested_ = false;
-  if (!renderer_->begin_frame()) return;
+  // A callback can outlive the window it was scheduled for.
+  if (!window_) return;
+  if (renderer_ && !renderer_->begin_frame()) {
+    // Release the Vulkan surface before connecting the CPU producer.
+    renderer_.reset();
+  }
 
   // Only time the work, not the wait above. This has to be after it anyway, to
   // draw the newest strokes.
@@ -139,7 +194,11 @@ void DigitCanvas::on_frame() {
   const Color ink = ink_;
   lock.unlock();
 
-  renderer_->draw_frame(strokes_, radius, background, ink);
+  if (renderer_) {
+    renderer_->draw_frame(strokes_, radius, background, ink);
+  } else {
+    draw_software(window_.get(), strokes_, radius, background, ink);
+  }
   if (strokes_changed) recognize();
   hint_session_->report(Clock::now() - start);
 }

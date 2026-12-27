@@ -34,8 +34,44 @@ void matmul_portable(const float* a, const float* b, float* c, size_t rows,
 
 #if defined(__aarch64__)
 
+// A single digit has one input row. Keep its output in vector registers
+// across the inner loop instead of sending it to the 4-row kernel's tail.
+static void multiply_row(const float* a, const float* b, float* c, size_t inner,
+                         size_t cols) {
+  size_t j = 0;
+  for (; j + 16 <= cols; j += 16) {
+    float32x4x4_t sum = {};
+    for (size_t k = 0; k < inner; ++k) {
+      const auto in = vld1q_f32_x4(b + k * cols + j);
+      for (size_t v = 0; v < 4; ++v) {
+        sum.val[v] = vfmaq_n_f32(sum.val[v], in.val[v], a[k]);
+      }
+    }
+    vst1q_f32_x4(c + j, sum);
+  }
+  // The ten scores need two full vectors and a two-lane tail.
+  for (; j + 4 <= cols; j += 4) {
+    float32x4_t sum = {};
+    for (size_t k = 0; k < inner; ++k) {
+      sum = vfmaq_n_f32(sum, vld1q_f32(b + k * cols + j), a[k]);
+    }
+    vst1q_f32(c + j, sum);
+  }
+  if (j + 2 <= cols) {
+    float32x2_t sum = {};
+    for (size_t k = 0; k < inner; ++k) {
+      sum = vfma_n_f32(sum, vld1_f32(b + k * cols + j), a[k]);
+    }
+    vst1_f32(c + j, sum);
+    j += 2;
+  }
+  if (j < cols) multiply_block(a, b, c, inner, cols, 0, 1, j, cols);
+}
+
 void matmul_neon(const float* a, const float* b, float* c, size_t rows,
                  size_t inner, size_t cols) {
+  if (rows == 1) return multiply_row(a, b, c, inner, cols);
+
   // Each 4x16 block of c stays in 16 registers for the whole inner loop. The
   // rest are enough to hold 16 columns of b and 4 values of a.
   constexpr size_t kRows = 4;

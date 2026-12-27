@@ -1,6 +1,7 @@
 package com.example.myapplication
 
 import android.content.Context
+import android.graphics.PixelFormat
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -24,6 +25,7 @@ class DrawingView(context: Context, attrs: AttributeSet?) : SurfaceView(context,
         }
 
     init {
+        holder.setFormat(PixelFormat.RGBA_8888)
         holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
 

@@ -32,8 +32,6 @@ class DigitCanvas {
   struct Listener {
     // Has no value when the canvas is empty.
     std::function<void(std::optional<int>)> on_digit_changed;
-    // The device doesn't have Vulkan 1.3, so nothing will be drawn.
-    std::function<void()> on_unsupported;
   };
 
   explicit DigitCanvas(Listener listener);

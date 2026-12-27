@@ -16,20 +16,33 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using std::chrono_literals::operator""ms;
 
-void BM_matmul(benchmark::State& state, MatmulFn* multiply) {
-  const auto size = static_cast<size_t>(state.range(0));
-  const std::vector<float> a(size * size, 1.5f);
-  const std::vector<float> b(size * size, 0.5f);
-  std::vector<float> c(size * size);
+void measure_matmul(benchmark::State& state, MatmulFn* multiply, size_t rows,
+                    size_t inner, size_t cols) {
+  const std::vector<float> a(rows * inner, 1.5f);
+  const std::vector<float> b(inner * cols, 0.5f);
+  std::vector<float> c(rows * cols);
   for (auto _ : state) {
-    multiply(a.data(), b.data(), c.data(), size, size, size);
+    multiply(a.data(), b.data(), c.data(), rows, inner, cols);
     benchmark::DoNotOptimize(c.data());
     benchmark::ClobberMemory();
   }
   state.counters["FLOPS"] =
-      benchmark::Counter(2.0 * static_cast<double>(size * size * size),
+      benchmark::Counter(2.0 * static_cast<double>(rows * inner * cols),
                          benchmark::Counter::kIsIterationInvariantRate);
 }
+
+void BM_matmul(benchmark::State& state, MatmulFn* multiply) {
+  const auto size = static_cast<size_t>(state.range(0));
+  measure_matmul(state, multiply, size, size, size);
+}
+
+void BM_digit_layer(benchmark::State& state, MatmulFn* multiply) {
+  measure_matmul(state, multiply, 1, state.range(0), state.range(1));
+}
+
+#define DIGIT_LAYERS Args({784, 128})->Args({128, 10})
+BENCHMARK_CAPTURE(BM_digit_layer, best, matmul)->DIGIT_LAYERS;
+BENCHMARK_CAPTURE(BM_digit_layer, portable, matmul_portable)->DIGIT_LAYERS;
 
 #define MATMUL_SIZES Arg(8)->Arg(16)->Arg(32)->Arg(64)->Arg(256)
 BENCHMARK_CAPTURE(BM_matmul, best, matmul)->MATMUL_SIZES;

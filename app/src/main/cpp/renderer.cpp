@@ -157,6 +157,8 @@ bool Renderer::create_device() {
   end_rendering_ = reinterpret_cast<PFN_vkCmdEndRendering>(
       vkGetDeviceProcAddr(device_, "vkCmdEndRendering"));
 
+  if (!begin_rendering_ || !end_rendering_) return false;
+
   const VkCommandPoolCreateInfo pool_info = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
       .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,

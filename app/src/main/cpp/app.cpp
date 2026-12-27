@@ -11,7 +11,6 @@ namespace {
 
 JavaVM* java_vm;
 jmethodID on_digit_changed;
-jmethodID on_unsupported;
 
 // Attaches the calling thread to the JVM until the thread exits.
 JNIEnv* attach_thread() {
@@ -49,10 +48,6 @@ jlong create(JNIEnv* env, jclass, jobject listener) {
             attach_thread()->CallVoidMethod(shared.get(), on_digit_changed,
                                             digit.value_or(-1));
           },
-      .on_unsupported =
-          [shared] {
-            attach_thread()->CallVoidMethod(shared.get(), on_unsupported);
-          },
   }));
 }
 
@@ -87,8 +82,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, [[maybe_unused]] void* reserved) {
   jclass c = env->FindClass("com/example/myapplication/DigitCanvas");
   if (c == nullptr) return JNI_ERR;
   on_digit_changed = env->GetMethodID(c, "onDigitChanged", "(I)V");
-  on_unsupported = env->GetMethodID(c, "onUnsupported", "()V");
-  if (on_digit_changed == nullptr || on_unsupported == nullptr) return JNI_ERR;
+  if (on_digit_changed == nullptr) return JNI_ERR;
 
   // Register your class' native methods.
   static const JNINativeMethod methods[] = {

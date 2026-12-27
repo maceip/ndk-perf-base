@@ -7,7 +7,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 
 /**
- * Draws strokes with Vulkan and recognizes the digit they make, on a thread of its own.
+ * Draws strokes with Vulkan or a CPU fallback and recognizes the digit they make, on a thread of its own.
  *
  * Positions are in pixels from the middle of the surface, so that a drawing stays in the middle when
  * the surface changes size.
@@ -16,10 +16,6 @@ class DigitCanvas : AutoCloseable {
     /** The digit that the strokes look most like, or null if there aren't any. */
     val digit: LiveData<Int?>
         field = MutableLiveData<Int?>(null)
-
-    /** False if this device doesn't have Vulkan 1.3, in which case nothing is drawn. */
-    val isSupported: LiveData<Boolean>
-        field = MutableLiveData(true)
 
     private var handle = create(this)
 
@@ -48,9 +44,6 @@ class DigitCanvas : AutoCloseable {
     // Native code calls these two from the canvas's thread.
     @Keep
     private fun onDigitChanged(digit: Int) = this.digit.postValue(digit.takeIf { it >= 0 })
-
-    @Keep
-    private fun onUnsupported() = isSupported.postValue(false)
 
     // Members of a companion block compile to JVM statics, so native code receives this class
     // rather than an instance of a companion object. app.cpp registers all of these.
