@@ -103,7 +103,19 @@ void matmul_neon(const float* a, const float* b, float* c, size_t rows,
   multiply_block(a, b, c, inner, cols, block_rows, rows, 0, cols);
 }
 
-bool cpu_has_sme2() { return (getauxval(AT_HWCAP2) & HWCAP2_SME2) != 0; }
+static constexpr bool supports_sme2_matmul(unsigned long hwcap2) {
+  // Some arm64 guests advertise SME2 without the base SME support required
+  // by RDSVL. The kernel also needs the FP32 outer-product instructions.
+  constexpr unsigned long required =
+      HWCAP2_SME | HWCAP2_SME2 | HWCAP2_SME_F32F32;
+  return (hwcap2 & required) == required;
+}
+
+// AT_HWCAP2 captured from an API 35 arm64 AVD and a Pixel 11 Pro XL.
+static_assert(!supports_sme2_matmul(0x000007f33f105383UL));
+static_assert(supports_sme2_matmul(0x000051a8bc9af3ffUL));
+
+bool cpu_has_sme2() { return supports_sme2_matmul(getauxval(AT_HWCAP2)); }
 
 void matmul(const float* a, const float* b, float* c, size_t rows, size_t inner,
             size_t cols) {

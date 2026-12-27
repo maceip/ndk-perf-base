@@ -92,7 +92,10 @@ class MainActivityTest {
             waitForInk(expected = true)
         }
 
-        onView(withId(R.id.clear)).perform(click())
+        // PixelCopy can see the new frame while the system is still rotating
+        // the input window. Wait for the transition before injecting the tap.
+        instrumentation.uiAutomation.waitForIdle(250, 5_000)
+        onView(withId(R.id.clear)).check(matches(isEnabled())).perform(click())
         waitForText(R.id.digit, "")
         waitForInk(expected = false)
     }
