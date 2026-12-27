@@ -236,6 +236,16 @@ class GuestRuntimeTest {
     }
 
     @Test
+    fun guestProcessReportsEveryStatus() {
+        // The program returns how many arguments it has.
+        val expected = List(20) { 1 + it % 7 }
+        val statuses = expected.map { count ->
+            startGuest(program, *Array(count - 1) { "x" }, output = Pipe()).waitFor()
+        }
+        assertEquals(expected, statuses)
+    }
+
+    @Test
     fun guestProcessIsNotAChildProcess() {
         val child = ProcessBuilder(program, "spin").start()
         val output = Pipe()

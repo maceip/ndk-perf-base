@@ -48,11 +48,11 @@ public class GuestProcess private constructor(
     public fun waitFor(): Int? {
         ended.await()
         val manager = context.getSystemService(ActivityManager::class.java)
-        // Android may notice the end before it knows the reason.
+        // Android notices the end before it knows the reason, which is unknown until then.
         repeat(20) {
             val info = manager.getHistoricalProcessExitReasons(context.packageName, pid, 1)
                 .firstOrNull()
-            if (info != null) {
+            if (info != null && info.reason != ApplicationExitInfo.REASON_UNKNOWN) {
                 return when (info.reason) {
                     ApplicationExitInfo.REASON_EXIT_SELF -> info.status
                     ApplicationExitInfo.REASON_SIGNALED -> 128 + info.status
