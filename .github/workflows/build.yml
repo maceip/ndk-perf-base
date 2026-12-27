@@ -5,115 +5,108 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    name: Build debug APKs
+    name: APKs, unit tests and release checks
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
+      - uses: actions/setup-java@v6
         with:
           java-version: "21"
-          distribution: "zulu"
+          distribution: zulu
           cache: gradle
-
-      # AGP can't install beta NDKs by itself because the runner image hasn't
-      # accepted the license for preview packages.
-      - name: Install NDK
+      - name: Install beta NDK
         run: |
           ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build debug APKs
-        run: ./gradlew --stacktrace assembleDebug assembleDebugAndroidTest
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload debug test APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: app-debug-androidTest
-          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-
-  unit-tests:
-    name: Run unit tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          java-version: "21"
-          distribution: "zulu"
-          cache: gradle
-
-      # AGP can't install beta NDKs by itself because the runner image hasn't
-      # accepted the license for preview packages.
-      - name: Install NDK
+      - name: Build and verify debug and release
         run: |
-          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
-          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build and run unit tests
-        run: ./gradlew --stacktrace check
-
-      - name: Check that native libraries work with 16 KB pages
-        run: ./gradlew --stacktrace checkPageSizes
-
-      - name: Test the native checks
-        run: ./gradlew --stacktrace -p native-checks test
+          ./gradlew --stacktrace check checkPageSizes assembleDebug assembleDebugAndroidTest assembleRelease
+          python3 tools/check_release.py
+          ./gradlew --stacktrace -p native-checks test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug-apks
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
   device-tests:
-    name: Run device tests
-    needs: build
+    name: API ${{ matrix.api }} / ${{ matrix.renderer }}
     runs-on: ubuntu-latest
-    env:
-      HAVE_FIREBASE_KEY: ${{ secrets.FIREBASE_KEY != '' }}
-
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 29
+            renderer: software
+          - api: 35
+            renderer: auto
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          java-version: "21"
+          distribution: zulu
+          cache: gradle
+      - name: Exercise project renaming
+        if: matrix.renderer == 'software'
+        run: python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example
+      - name: Install NDK and emulator
+        run: |
+          sudo chown "$USER" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          (yes || true) | "$tools/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
+          "$tools/sdkmanager" "emulator" "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name ci --package "$image" --device pixel_5
+      - name: Run UI, JNI and C++ tests
+        env:
+          SOFTWARE: ${{ matrix.renderer == 'software' }}
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          ./gradlew --stacktrace -PforceSoftwareRenderer="$SOFTWARE" :app:connectedDebugAndroidTest
+          results=app/build/outputs/androidTest-results/connected/debug
+          grep -r --include='*.xml' 'name="recognizesDigits"' "$results"
+          grep -r --include='*.xml' 'name=".*NativeTests" tests="[1-9]' "$results"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: device-results-api-${{ matrix.api }}
+          path: |
+            emulator.log
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
 
+  firebase:
+    name: Optional Firebase device
+    if: github.event_name != 'pull_request' && vars.FIREBASE_PROJECT_ID != ''
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
       - uses: actions/download-artifact@v8
-        if: ${{ env.HAVE_FIREBASE_KEY == 'true' }}
         with:
-          name: app-debug
-
-      - uses: actions/download-artifact@v8
-        if: ${{ env.HAVE_FIREBASE_KEY == 'true' }}
+          name: debug-apks
+      - uses: google-github-actions/auth@v3
         with:
-          name: app-debug-androidTest
-
-      - id: auth
-        uses: google-github-actions/auth@v3
-        if: ${{ env.HAVE_FIREBASE_KEY == 'true' }}
-        with:
-          credentials_json: "${{ secrets.FIREBASE_KEY }}"
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3
-        if: ${{ env.HAVE_FIREBASE_KEY == 'true' }}
-        with:
-          project_id: ndk-app-template
-
-      - name: Run instrumentation tests in Firebase test lab
-        if: ${{ env.HAVE_FIREBASE_KEY == 'true' }}
-        run:
-          gcloud firebase test android run --type instrumentation --app
-          app-debug.apk --test app-debug-androidTest.apk --device
-          model=oriole,version=33,locale=en,orientation=portrait
+          credentials_json: ${{ secrets.FIREBASE_KEY }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Run instrumentation tests in Firebase Test Lab
+        run: |
+          gcloud firebase test android run --type instrumentation \
+            --app debug/app-debug.apk --test androidTest/debug/app-debug-androidTest.apk \
+            --device model=oriole,version=33,locale=en,orientation=portrait
