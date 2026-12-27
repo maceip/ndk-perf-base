@@ -35,3 +35,8 @@ google-services.json
 
 # Kotlin compiler session data and error reports
 .kotlin/
+
+# Interactive GitHub Pages site (Svelte + Coss UI)
+site/node_modules/
+site/dist/
+
