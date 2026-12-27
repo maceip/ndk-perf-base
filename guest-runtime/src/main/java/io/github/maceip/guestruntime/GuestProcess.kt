@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.RemoteException
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A guest program that Android doesn't count as a child process.
@@ -107,11 +109,13 @@ public class GuestProcess private constructor(
 
                 override fun onServiceDisconnected(name: ComponentName) = Unit
             }
+            val released = AtomicBoolean()
             val release = {
-                // Otherwise Android would start the service again.
-                application.unbindService(connection)
-                synchronized(used) { used.remove(slot) }
-                Unit
+                if (released.compareAndSet(false, true)) {
+                    // Otherwise Android would start the service again.
+                    application.unbindService(connection)
+                    synchronized(used) { used.remove(slot) }
+                }
             }
             try {
                 val bound = application.bindService(
@@ -135,6 +139,9 @@ public class GuestProcess private constructor(
             } catch (e: ExecutionException) {
                 release()
                 throw IOException(e)
+            } catch (e: RemoteException) {
+                release()
+                throw IOException("The process ended before the program started", e)
             }
         }
 
@@ -153,8 +160,13 @@ public class GuestProcess private constructor(
                 }
                 data.writeByteArray(directory.path.toByteArray())
                 for (descriptor in descriptors) descriptor.writeToParcel(data, 0)
-                transact(GuestService.START, data, reply, 0)
-                return reply.readInt()
+                transact(GuestService.PREPARE, data, reply, 0)
+                val pid = reply.readInt()
+                Parcel.obtain().let { empty ->
+                    transact(GuestService.START, empty, null, IBinder.FLAG_ONEWAY)
+                    empty.recycle()
+                }
+                return pid
             } finally {
                 data.recycle()
                 reply.recycle()
