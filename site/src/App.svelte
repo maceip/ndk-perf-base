@@ -2,6 +2,7 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import { Separator } from '#lib/components/ui/separator/index.js';
   import { Moon, Sun, ArrowUpRight, Cpu } from '@lucide/svelte';
+  import SiteOverview from './components/SiteOverview.svelte';
   import HeroPipeline from './components/HeroPipeline.svelte';
   import SimdKernelDiagram from './components/SimdKernelDiagram.svelte';
   import VulkanSdfDiagram from './components/VulkanSdfDiagram.svelte';
@@ -20,6 +21,7 @@
   });
 
   const navItems = [
+    { href: '#overview', label: 'Why & Start' },
     { href: '#pipeline', label: 'Pipeline' },
     { href: '#simd', label: 'NEON & SME2' },
     { href: '#vulkan', label: 'Vulkan SDF' },
@@ -32,7 +34,7 @@
   <!-- Minimal Sticky Navigation Header -->
   <header class="sticky top-0 z-30 border-b border-border bg-background/92 backdrop-blur-sm">
     <div class="container flex h-14 items-center justify-between gap-4">
-      <a href="#pipeline" class="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground">
+      <a href="#overview" class="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground">
         <Cpu class="size-4.5 text-teal-700 dark:text-teal-400" />
         <span>ndk-perf-base</span>
       </a>
@@ -72,6 +74,8 @@
 
   <!-- Single-Page Interactive Illustrations -->
   <main class="container space-y-16 py-10 sm:space-y-20 sm:py-14">
+    <SiteOverview />
+    <Separator />
     <HeroPipeline />
     <Separator />
     <SimdKernelDiagram />

@@ -313,9 +313,9 @@
       <p class="font-mono text-xs tracking-widest text-muted-foreground uppercase">
         01 · Touch-to-Inference Native Path
       </p>
-      <h1 class="text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
+      <h2 class="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
         Every frame &amp; kernel, stripped to the metal.
-      </h1>
+      </h2>
       <p class="max-w-2xl text-base text-muted-foreground">
         Draw directly on the canvas to watch how <code class="text-foreground">ndk-perf-base</code> moves raw touch
         samples from Kotlin through registered JNI, a dedicated Vulkan 1.3 thread, and a centroid-normalized 28×28 neural input.
