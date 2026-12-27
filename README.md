@@ -32,6 +32,25 @@ wizard in Android Studio. The differences are:
 The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
 Drawing needs Vulkan 1.3; without it, the app says so.
 
+## Toolchain
+
+| Component           | Version                        | Set in                                     |
+| ------------------- | ------------------------------ | ------------------------------------------ |
+| Android Gradle      | 9.7.0-alpha01                  | `gradle/libs.versions.toml`                |
+| Kotlin              | 2.5.20-Beta1 (built in to AGP) | `gradle/libs.versions.toml`                |
+| Gradle              | 9.10.0-milestone-3             | `gradle/wrapper/gradle-wrapper.properties` |
+| JDK used in CI      | 21                             | `.github/workflows/build.yml`             |
+| App JVM target      | 21                             | `app/build.gradle.kts`                     |
+| NDK                 | r31 beta 1 (31.0.16996043)     | `app/build.gradle.kts`                     |
+| CMake               | 4.4.5                          | `app/build.gradle.kts`                     |
+| Compile SDK         | 37.2                           | `app/build.gradle.kts`                     |
+| Target / min SDK    | 37 / 24                        | `app/build.gradle.kts`                     |
+
+If the beta NDK license is missing, install the package with
+`sdkmanager --channel=1 "ndk;31.0.16996043"` and accept the license.
+
+## Forking the template
+
 You should change the following after forking this template:
 
 1. Change the project name using the `rootProject.name` property in

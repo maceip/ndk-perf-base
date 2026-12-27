@@ -14,12 +14,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: set up JDK 21
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: "21"
-          distribution: "temurin"
+          distribution: "zulu"
           cache: gradle
+
+      # AGP can't install beta NDKs by itself because the runner image hasn't
+      # accepted the license for preview packages.
+      - name: Install NDK
+        run: |
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -46,12 +53,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: set up JDK 21
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: "21"
-          distribution: "temurin"
+          distribution: "zulu"
           cache: gradle
+
+      # AGP can't install beta NDKs by itself because the runner image hasn't
+      # accepted the license for preview packages.
+      - name: Install NDK
+        run: |
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=1 "ndk;$ndk" > /dev/null
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew

@@ -77,7 +77,7 @@ void clear(JNIEnv*, jclass, jlong handle) { to_canvas(handle).clear(); }
 
 }  // namespace
 
-JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved __unused) {
+JNIEXPORT jint JNI_OnLoad(JavaVM* vm, [[maybe_unused]] void* reserved) {
   java_vm = vm;
   JNIEnv* env;
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
