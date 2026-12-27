@@ -1,36 +1,30 @@
-# NDK App Template
+# Android NDK performance template
 
-This is a template application that configures a bit more than the new project
-wizard in Android Studio. The differences are:
+Draw a digit and the app recognizes it on the device. The Kotlin UI calls C++20
+through registered JNI methods. A dedicated thread renders with Vulkan 1.3 when
+available and draws into a CPU window buffer otherwise. Both renderers use the
+same recognition code and retain strokes across rotation.
 
-- Better default gitignore
-- A gitattributes file
-- Includes testing support
-- Removed empty proguard config
-- Updated out of date dependencies
-- A less cluttered CMakeLists.txt
-- Added a version script to protect the app's symbol visibility
-- Uses `RegisterNatives` via `JNI_OnLoad` instead of name-based lookups
-- Added C++ unit tests
-- Enable clang-tidy
-- Builds with pre-release versions of Gradle, the Android Gradle plugin, Kotlin
-  and the NDK. Versions are in `gradle/libs.versions.toml`,
-  `gradle/wrapper/gradle-wrapper.properties` and `app/build.gradle.kts`
-- Enables Kotlin's experimental language features. `LanguageFeaturesTest` has
-  working examples
-- Compiles release builds for link-time optimization
-- The app is a canvas that recognizes the digit you draw on it. It draws with
-  Vulkan on its own thread, and tells Android how long each frame is allowed to
-  take
-- Adds a matrix multiply that picks between SME2 and NEON when it runs. The
-  digit network uses it
-- Adds native benchmarks. Run them on a connected arm64 device with
-  `./benchmark.sh`
-- Adds `./gradlew checkNative`, which finds problems with native code before you
-  release it. Other apps can use it too, see below
+## Start a project
 
-The build needs JDK 21 or newer, and the app needs Android 7.0 (API 24) or newer.
-Drawing needs Vulkan 1.3; without it, the app says so.
+Use **Use this template** on GitHub and select the default branch. Clone your new
+repository, then run these commands from its root with Python 3 and JDK 21.
+
+```sh
+python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example --dry-run
+python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example
+./gradlew :app:assembleDebug
+```
+
+Choose your own name and lowercase reverse-domain package. The script updates
+the app label, Gradle and CMake project names, namespace, application ID, Kotlin
+sources and tests, XML view class and JNI lookup strings. It leaves the reusable
+plugin ID and the native library name alone. Run it before custom edits, review
+the moved files with `git status` and commit the changes. Open the root directory
+in Android Studio.
+
+The app supports Android 7.0 (API 24) and later. The build uses preview tools
+and experimental Kotlin features. See `LanguageFeaturesTest` for examples.
 
 ## Toolchain
 
@@ -49,27 +43,43 @@ Drawing needs Vulkan 1.3; without it, the app says so.
 If the beta NDK license is missing, install the package with
 `sdkmanager --channel=1 "ndk;31.0.16996043"` and accept the license.
 
-## Forking the template
+## Tests and packaging
 
-You should change the following after forking this template:
+| Command | What it checks |
+| --- | --- |
+| `./gradlew check checkPageSizes` | Lint, host tests and 16 KB alignment of release libraries |
+| `./gradlew -p native-checks test` | The reusable Gradle plugin |
+| `./gradlew :app:assembleRelease && python3 tools/check_release.py` | Build an unsigned release APK and check it for test code |
+| `./gradlew :app:connectedDebugAndroidTest` | UI, rotation, digit recognition, JNI and C++ on a connected device |
+| `./gradlew -PforceSoftwareRenderer=true :app:connectedDebugAndroidTest` | Same suite with CPU rendering forced |
 
-1. Change the project name using the `rootProject.name` property in
-   `settings.gradle.kts`.
-2. Update the `groupId` and `applicationId`. `git grep com.example` and
-   `git grep -i myapplication` to find places to update. You'll also need to
-   rename and `com/example/myapplication` directories to match your new IDs, and
-   update the argument to `env->FindClass` and the signature of `create` in
-   `JNI_OnLoad`.
-3. Update the CMake `project` name in `CMakeLists.txt`.
-4. (Optional) Relicense the project if you don't want your code covered by Zero
-   Clause BSD.
+Only debug and releaseCheck include the native test library. The release build
+uses link-time optimization and limits exported symbols with a version script.
+The `releaseCheck` variant uses the debug signing key for device tests.
+
+GitHub Actions runs the device suite on API 29 with a renamed app and forced
+CPU rendering, and API 35 with automatic renderer selection. Both jobs publish
+test results. For an additional Firebase Test Lab run on pushes, configure the
+`FIREBASE_PROJECT_ID` repository variable and `FIREBASE_KEY` secret and choose
+an available device in the workflow.
+
+## Performance
+
+On an arm64 device, run `./benchmark.sh` to measure the native kernels.
+The digit network uses a single-row NEON kernel on arm64. Larger matrix
+multiplications can use SME2 when supported. The benchmarks include both
+network layer shapes and square matrices. Other architectures use portable C++.
+
+The separate [research branch](https://github.com/maceip/ndk-perf-base/tree/research/hyperbionic)
+preserves the Linux guest runtime, third-party patches, measurements and
+licenses. The template builds independently of that branch.
 
 ## Checking native code before a release
 
 With a phone connected, `./gradlew checkNative` answers three questions. Each
 also has a task of its own:
 
-- `checkPageSizes`: will Google Play accept it? This names every native library
+- `checkPageSizes`: This names every native library
   that doesn't work with 16 KB pages, and the dependency it comes from. It
   doesn't need a phone, so it also runs on GitHub.
 - `compareNativeBenchmarks`: did it get slower? This builds the commit where your
@@ -111,10 +121,6 @@ run `tools/compile_shaders.sh`. To train the network again, run
 [Pen-Based Recognition of Handwritten Digits](https://archive.ics.uci.edu/dataset/81/pen+based+recognition+of+handwritten+digits)
 by E. Alpaydin and F. Alimoglu (CC BY 4.0), which the test samples are from too.
 
-## How to use this template in Android Studio
-
-Open Android Studio and open this directory when selecting a project.
-
 ## How to use this template in Visual Studio Code
 
 Warning: I struggled a lot to get this to work, and wasn't happy with the
@@ -137,7 +143,7 @@ file. If you open a C++ file in the app project, VSCode may pop up a dialog in
 the bottom right of the window that will do that for you. If it doesn't, you can
 configure it manually:
 
-1. Run `find app/.cxx -name compile_commands.json` to find the fils that were
+1. Run `find app/.cxx -name compile_commands.json` to find the files that were
    generated.
 2. Open the C/C++: Edit Configurations (UI) window (ctrl+shift+P or cmd+shift+P
    on macOS, then search for that)
