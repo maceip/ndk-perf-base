@@ -84,7 +84,7 @@ These are medians in ms of 7 alternating runs on a Pixel 11 Pro XL, in the adb s
 | Create a `tar` | 3798 | 1178 |
 | Extract a `tar` | 1537 | 472 |
 | 3 Python starts | 1991 | 760 |
-| Compile a C program | 1489 | 488 |
+| Compile Python modules to bytecode | 1489 | 488 |
 | 4 `find` at once | 3595 | 1242 |
 | `git status` | 344 | 259 |
 | 40 program starts in `sh` | 549 | 451 |
