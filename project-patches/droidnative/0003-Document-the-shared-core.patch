@@ -1,0 +1,47 @@
+From fa611fbab9248e26d5d5ba7d465e176920f0d85e Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 14:28:37 -0500
+Subject: [PATCH 3/3] Document the shared core
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ doc/droidnative-shared-core.md | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+ create mode 100644 doc/droidnative-shared-core.md
+
+diff --git a/doc/droidnative-shared-core.md b/doc/droidnative-shared-core.md
+new file mode 100644
+index 0000000..e68d27d
+--- /dev/null
++++ b/doc/droidnative-shared-core.md
+@@ -0,0 +1,27 @@
++# Sharing a core with the tracee
++
++A tracee and PRoot take turns: at each traced syscall one of them stops
++and the other one runs. The scheduler places them on two cores, which then
++are both idle half of the time. So every turn has to wake up a core, and
++the kernel keeps the clocks of both low.
++
++`src/tracee/share.c` puts them on one core while it helps:
++
++- A tracee that causes 4 stops in a row, each within 1 ms of the one
++  before, becomes PRoot's *partner*. Both then may only use PRoot's current
++  core, or another one if that is slower than 3/4 of the fastest.
++- There is only one partner. All other tracees remain wherever the scheduler
++  wants, so programs that run in parallel still do. Another tracee takes
++  over when it causes 4 stops in a row.
++- A helper thread lets go of a partner that has caused no stop for 5 to
++  10 ms, because it computes or sleeps.
++
++Programs don't notice: PRoot lets go before `sched_getaffinity(2)` and
++`sched_setaffinity(2)`, and new processes and threads don't inherit the
++core. (`Cpus_allowed` in `/proc/<pid>/status` does show it.) Tracees that
++chose their cores themselves are left alone, and so is everything when
++PRoot was started with only some of the cores (`taskset`).
++
++`PROOT_NO_SHARED_CORE=1` switches this off.
++
++Test: `tests/droidnative/cores.sh <build dir>`.
+-- 
+2.54.0 (Apple Git-157)
+

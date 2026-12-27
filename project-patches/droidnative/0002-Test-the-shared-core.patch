@@ -1,0 +1,84 @@
+From 3f642d59864ce5bfe9987f5b96f00f1197fdfffd Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 14:23:34 -0500
+Subject: [PATCH 2/3] Test the shared core
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/droidnative/cores.sh | 64 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 64 insertions(+)
+ create mode 100755 tests/droidnative/cores.sh
+
+diff --git a/tests/droidnative/cores.sh b/tests/droidnative/cores.sh
+new file mode 100755
+index 0000000..f50b941
+--- /dev/null
++++ b/tests/droidnative/cores.sh
+@@ -0,0 +1,64 @@
++#!/usr/bin/env bash
++# Tests of the core that PRoot shares with a tracee (tracee/share.c): it
++# must not be visible to programs, and only one of them may be on it.
++#
++# Usage: tests/droidnative/cores.sh <build dir>
++# Needs: more than one core, python3.
++set -uo pipefail
++HERE="$(cd "$(dirname "$0")" && pwd)"
++B="$(mkdir -p "${1:?build dir}" && cd "$1" && pwd)"
++
++"$HERE/build-host.sh" "$B" >/dev/null 2>&1 || { echo "build failed"; exit 1; }
++PROOT="$B/proot/src/proot"
++
++fails=0
++check() {   # $1 = name, $2 = output, $3 = expected output
++    if [ "$2" = "$3" ]; then
++        echo "ok   $1"
++    else
++        echo "FAIL $1"; printf '%s\n' "$2" | head -20 | sed 's/^/     /'
++        fails=$((fails + 1))
++    fi
++}
++guest() { timeout 120 "$PROOT" -0 -r / python3 -c "$1" 2>&1; }
++
++all="$(python3 -c 'import os; print(len(os.sched_getaffinity(0)))')"
++lib='
++import os, time
++def stats(count):
++    for i in range(count): os.stat("/usr/bin")
++# Unlike sched_getaffinity(2), reading this does not make PRoot let go.
++def cores():
++    with open("/proc/self/status") as f:
++        mask = [l.split()[1] for l in f if l.startswith("Cpus_allowed:")][0]
++    return bin(int(mask.replace(",", ""), 16)).count("1")
++'
++check "a program sees all cores" "$(guest "$lib
++seen = set()
++for i in range(200):
++    stats(50)
++    seen.add(len(os.sched_getaffinity(0)))
++print(*seen)")" "$all"
++check "its children may use all cores" "$(guest "$lib
++for i in range(20):
++    stats(50)
++    if os.fork() == 0:
++        time.sleep(0.05)
++        os._exit(0 if cores() > 1 else 1)
++    if os.wait()[1] != 0: print('one core')
++print('done')")" "done"
++check "a program keeps the cores it chose" "$(guest "$lib
++os.sched_setaffinity(0, {0, 1})
++stats(2000)
++print(*sorted(os.sched_getaffinity(0)))")" "0 1"
++check "it may use all cores when it computes" "$(guest "$lib
++stats(2000)
++end = time.monotonic() + 0.1
++while time.monotonic() < end: pass
++print(cores() > 1)")" "True"
++check "PRoot keeps the cores it was given" "$(timeout 120 taskset -c 0,1 "$PROOT" -0 -r / python3 -c "$lib
++stats(2000)
++print(*sorted(os.sched_getaffinity(0)))" 2>&1)" "0 1"
++
++echo "$fails failed"
++[ "$fails" -eq 0 ]
+-- 
+2.54.0 (Apple Git-157)
+

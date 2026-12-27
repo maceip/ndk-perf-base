@@ -57,6 +57,27 @@ On a Mac they build, `make check` passes, and `pytest` has the same 44 failures 
 
 The patches are under the project's MIT licence, in `android-on-linux/LICENSE`.
 
+## DroidNative
+
+Three patches for [DroidNative's engine](https://github.com/DroidNative/proot), its version of PRoot, made against commit `4ac94ec`. **They aren't proven yet, so no speedup is claimed.** The phone was disconnected during the measurements.
+
+- The engine and the program it serves take turns, but run on two cores that are each idle half of the time. The first patch lets them share one core, and separates them when the program computes or sleeps.
+- The same patch only handles the signal that each stop raises while a FUSE file system is mounted. Until now it was always handled, because the app always passes `--fuse`.
+- The second patch adds tests for the shared core, and the third documents it. `PROOT_NO_SHARED_CORE=1` switches the sharing off.
+
+The idea comes from the original engine, which was faster when the engine and its programs were all kept on CPU 5. These are medians in ms of 3 runs on a Pixel 11 Pro XL, in the adb shell and not in the app:
+
+| Command, original engine | Any core | CPU 5 only |
+| --- | ---: | ---: |
+| 3 Python starts | 1243 | 438 |
+| 40 program starts in `sh` | 407 | 207 |
+
+The patched engine has run `find` and `du` once each. That says little, because times for the original engine varied up to tenfold between sessions: `du` took 329 to 706 ms in one and 4,908 ms in another.
+
+Not tested: programs that run in parallel, programs that compute while others make calls, FUSE after the signal change, and the app itself. The new tests need a Linux computer and haven't been run.
+
+The patches are under PRoot's licence, GPL version 2 or later, in `droidnative/COPYING`.
+
 ## Shroot
 
 No patch. Version 1.2.0 (`c18a372`) already answers many calls inside the guest's own thread or over shared memory, spins briefly before it sleeps, and asks the kernel for same-core wake-ups. Keeping the guest on the supervisor's core, as `core_share` does, would work against that spinning. This comes from reading its code and documents, not from measuring it.
