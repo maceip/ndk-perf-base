@@ -4,23 +4,33 @@ Speedups written for open source projects that run Linux or Windows programs on 
 
 ## TAWC
 
-Three patches for [`tawcroot`](https://github.com/wmww/tawc), made against commit `dbbb002`. The first checks each folder of a path once instead of on every call. The second skips needless work when a program starts. The third adds tests for the first.
+Six patches for [`tawcroot`](https://github.com/wmww/tawc), made against commit `dbbb002`:
+
+1. Each folder of a path is checked once instead of on every call.
+2. A program start skips needless work on its title.
+3. Tests for the first patch.
+4. Tests that match the first patch's fewer kernel calls.
+5. Common file calls in ordinary folders take a short way.
+6. A program start receives the view of the file system instead of looking it up again.
 
 ```sh
 git am /path/to/project-patches/tawc/*.patch
 ```
 
-Medians in ms of 21 alternating runs on a Pixel 11 Pro XL, pinned to CPU 5, in the adb shell and not in an app. Only the first patch was applied:
+Patches 1 and 2 were measured on a Pixel 11 Pro XL. These are medians in ms of 21 alternating runs, pinned to CPU 5, in the adb shell and not in an app:
 
-| Command | No engine | Before | After |
-| --- | ---: | ---: | ---: |
-| `git status`, 2,000 files, one thread | 32.86 | 131.60 | 75.39 |
-| `git status`, 2,000 files, default threads | 37.13 | 183.98 | 96.78 |
-| `ls -lR` of the Python library | 10.89 | 32.32 | 26.94 |
-| `tar` of the Python library to `/dev/null` | 11.77 | 86.50 | 80.28 |
-| 50 program starts in `bash` | 113.01 | 227.47 | 227.89 |
+| Command | No engine | Before | Patch 1 | Patches 1 and 2 |
+| --- | ---: | ---: | ---: | ---: |
+| `git status`, 2,000 files, one thread | 36.47 | 112.33 | 81.05 | 83.84 |
+| `git status`, 2,000 files, default threads | 45.43 | 193.22 | 96.10 | 105.62 |
+| `ls -lR` of the Python library | 31.25 | 75.02 | 65.52 | 67.66 |
+| `tar` of the Python library to `/dev/null` | 13.96 | 81.76 | 75.44 | 75.80 |
+| 50 program starts in `bash` | 128.78 | 254.35 | 251.81 | 233.62 |
+| One program start | 2.21 | 8.18 | 7.93 | 7.89 |
 
-Still to do: run TAWC's tests on a phone with these patches, and measure the second one.
+With those two, TAWC's tests on the phone fail in the same 9 places as without them.
+
+**Patches 5 and 6 haven't run on a phone.** In a Linux virtual machine on a Mac, with all six patches, a static program starts in 140 µs instead of 195 (56 without an engine), a dynamic one in 210 instead of 265 (84), and all 1,103 tests pass.
 
 The patches are under TAWC's MIT licence, in `tawc/LICENSE.MIT`.
 
@@ -59,22 +69,32 @@ The patches are under the project's MIT licence, in `android-on-linux/LICENSE`.
 
 ## DroidNative
 
-Three patches for [DroidNative's engine](https://github.com/DroidNative/proot), its version of PRoot, made against commit `4ac94ec`. **They aren't proven yet, so no speedup is claimed.** The phone was disconnected during the measurements.
+Three patches for [DroidNative's engine](https://github.com/DroidNative/proot), its version of PRoot, made against commit `4ac94ec`.
 
 - The engine and the program it serves take turns, but run on two cores that are each idle half of the time. The first patch lets them share one core, and separates them when the program computes or sleeps.
 - The same patch only handles the signal that each stop raises while a FUSE file system is mounted. Until now it was always handled, because the app always passes `--fuse`.
 - The second patch adds tests for the shared core, and the third documents it. `PROOT_NO_SHARED_CORE=1` switches the sharing off.
 
-The idea comes from the original engine, which was faster when the engine and its programs were all kept on CPU 5. These are medians in ms of 3 runs on a Pixel 11 Pro XL, in the adb shell and not in the app:
+These are medians in ms of 7 alternating runs on a Pixel 11 Pro XL, in the adb shell and not in the app:
 
-| Command, original engine | Any core | CPU 5 only |
+| Command | Before | After |
 | --- | ---: | ---: |
-| 3 Python starts | 1243 | 438 |
-| 40 program starts in `sh` | 407 | 207 |
+| `find` | 2969 | 501 |
+| `du` | 4977 | 704 |
+| Create a `tar` | 3798 | 1178 |
+| Extract a `tar` | 1537 | 472 |
+| 3 Python starts | 1991 | 760 |
+| Compile a C program | 1489 | 488 |
+| 4 `find` at once | 3595 | 1242 |
+| `git status` | 344 | 259 |
+| 40 program starts in `sh` | 549 | 451 |
+| Program starts in parallel | 633 | 609 |
 
-The patched engine has run `find` and `du` once each. That says little, because times for the original engine varied up to tenfold between sessions: `du` took 329 to 706 ms in one and 4,908 ms in another.
+Times vary a lot between runs, often by a factor of two or more. `droidnative/measurements.txt` has the ranges, and the other cases that were measured. Where most of the time is spent computing, or in many programs at once, the gain is small.
 
-Not tested: programs that run in parallel, programs that compute while others make calls, FUSE after the signal change, and the app itself. The new tests need a Linux computer and haven't been run.
+Outputs were the same with both engines, and so were the results of an older PRoot test suite: 110 pass, 6 fail, 4 give no result and 9 are skipped.
+
+Not tested: the app itself, the display, 32-bit programs, and FUSE after the signal change.
 
 The patches are under PRoot's licence, GPL version 2 or later, in `droidnative/COPYING`.
 

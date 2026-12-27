@@ -1,0 +1,836 @@
+From 1355635b9c2848fd495843a10ec0c1edde6115c1 Mon Sep 17 00:00:00 2001
+From: maceip <mac@secure.build>
+Date: Sat, 26 Dec 2026 21:32:07 -0500
+Subject: [PATCH 6/6] tawcroot: hand the view to the next exec instead of
+ looking it up again
+
+The rootfs and bind directories stay open across the exec, under the same
+numbers, and the paths go along in the kernel's own spelling. The link
+store's state and tawcroot's own path go too. Well-known links are read
+when a walk first meets one. The view snapshot copies the bytes in use,
+and argv and envp are read through four page caches rather than two.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tawcroot/include/exec_state.h               | 18 ++++-
+ tawcroot/include/linkstore.h                |  6 ++
+ tawcroot/include/path.h                     |  9 ++-
+ tawcroot/include/supervisor.h               |  9 +++
+ tawcroot/src/chroot.c                       |  4 +
+ tawcroot/src/exec_handler.c                 | 41 +++++++---
+ tawcroot/src/exec_state.c                   | 13 ++-
+ tawcroot/src/linkstore.c                    | 16 +++-
+ tawcroot/src/loader_exec.c                  |  4 +
+ tawcroot/src/path.c                         | 51 ++++++++++--
+ tawcroot/src/path_walk.c                    | 87 +++++++++++----------
+ tawcroot/src/supervisor.c                   | 35 ++++++++-
+ tawcroot/tests/hosted/test_path_translate.c |  8 +-
+ tawcroot/tests/hosted/test_proc_chroot.c    | 15 ++--
+ tawcroot/tests/unit/test_exec_state.c       |  9 +++
+ 15 files changed, 250 insertions(+), 75 deletions(-)
+
+diff --git a/tawcroot/include/exec_state.h b/tawcroot/include/exec_state.h
+index 59ba7e7..df01aac 100644
+--- a/tawcroot/include/exec_state.h
++++ b/tawcroot/include/exec_state.h
+@@ -21,7 +21,7 @@ extern "C" {
+ #endif
+ 
+ #define TAWCROOT_EXEC_STATE_MAGIC   0x4358454Cu  /* 'LEXC' */
+-#define TAWCROOT_EXEC_STATE_VERSION 12
++#define TAWCROOT_EXEC_STATE_VERSION 13
+ /* Must hold the whole bind table (TAWCROOT_MAX_BINDS; asserted in
+  * exec_handler.c). */
+ #define TAWCROOT_EXEC_STATE_MAX_BINDS 32
+@@ -57,7 +57,13 @@ typedef struct {
+ 	/* IPC namespace key and broker connection (ipc.h); -1: none. */
+ 	uint64_t      ipc_key_dev, ipc_key_ino;
+ 	int32_t       ipc_fd;
+-	int32_t       pad_;
++	/* The view's directories, inherited open under the numbers they
++	 * have; 0: to be opened by path. The paths above are then the
++	 * kernel's own spelling. */
++	int32_t       rootfs_fd;
++	int32_t       bind_fd[TAWCROOT_EXEC_STATE_MAX_BINDS];
++	uint32_t      self_host_off;  /* tawcroot's own path; 0: unknown */
++	uint32_t      store_latent;   /* store_host had no store yet */
+ } tawcroot_exec_state_header;
+ 
+ /* Result of unpacking. Pointers reference the caller's buffer
+@@ -86,6 +92,10 @@ typedef struct {
+ 	uint64_t      sigmask;
+ 	uint64_t      ipc_key_dev, ipc_key_ino;
+ 	int           ipc_fd;
++	int           rootfs_fd;        /* 0: none, like bind_fd */
++	int           bind_fd[TAWCROOT_EXEC_STATE_MAX_BINDS];
++	const char   *self_host;        /* may be NULL */
++	int           store_latent;
+ } tawcroot_exec_state;
+ 
+ /* Writer inputs beyond the strings; NULL/0 = absent. */
+@@ -102,6 +112,10 @@ typedef struct {
+ 	uint64_t           sigmask;
+ 	uint64_t           ipc_key_dev, ipc_key_ino;
+ 	int                ipc_fd;           /* -1: none */
++	int                rootfs_fd;        /* 0: none */
++	const int         *bind_fd;          /* size n_binds; NULL = none */
++	const char        *self_host;        /* may be NULL */
++	int                store_latent;
+ } tawcroot_exec_state_extras;
+ 
+ /* ---- Writer ----
+diff --git a/tawcroot/include/linkstore.h b/tawcroot/include/linkstore.h
+index 6794487..623d6bc 100644
+--- a/tawcroot/include/linkstore.h
++++ b/tawcroot/include/linkstore.h
+@@ -57,6 +57,12 @@ extern unsigned long tawcroot_store_dev;
+  * link. Errors degrade to OFF. */
+ void tawcroot_linkstore_configure(const char *store_host_path);
+ 
++/* For --exec-child, when there was no store as far as its parent knew:
++ * `canonical` is the parent's tawcroot_store_host_path. Starts LATENT
++ * without a look, so a store made since is found the way a process that
++ * was already running finds it. */
++void tawcroot_linkstore_configure_latent(const char *canonical);
++
+ int tawcroot_linkstore_state(void);
+ 
+ /* tmp/ dirfd (store created on demand) for O_TMPFILE scratch that
+diff --git a/tawcroot/include/path.h b/tawcroot/include/path.h
+index fdae1e4..8507712 100644
+--- a/tawcroot/include/path.h
++++ b/tawcroot/include/path.h
+@@ -146,11 +146,13 @@ extern size_t               tawcroot_n_binds;
+ /* The view exec ferries to the child, copied in one consistent read.
+  * Active binds only; host_len 0 when there is no rootfs. */
+ struct tawcroot_view_snap {
++	int    root_fd;
+ 	size_t host_len;
+ 	char   host[4096];
+ 	int    root_ro;
+ 	size_t n_binds;
+ 	struct {
++		int  src_fd;
+ 		char src[256];
+ 		char dst[256];
+ 		int  read_only;
+@@ -164,6 +166,11 @@ void tawcroot_view_snapshot(struct tawcroot_view_snap *out);
+ long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
+                             int read_only);
+ 
++/* The same for a bind the parent of this exec had: `src_fd` is its
++ * directory, inherited, and the paths are the ones in its table. */
++long tawcroot_path_add_bind_inherited(int src_fd, const char *src_host,
++				      const char *dst, int read_only);
++
+ /* Re-anchor the bind table for a chroot to guest directory `new_root`
+  * (guest-absolute, in the pre-chroot view). Binds are mount points, so
+  * a bind strictly under the new root keeps its tail as the new dst;
+@@ -291,4 +298,4 @@ extern size_t tawcroot_self_host_path_len;
+ 
+ /* Read /proc/self/exe into tawcroot_self_host_path; at startup and in
+  * every --exec-child incarnation. Idempotent. */
+-void tawcroot_init_self_host_path(void);
++void tawcroot_init_self_host_path(const char *known);
+diff --git a/tawcroot/include/supervisor.h b/tawcroot/include/supervisor.h
+index 496f936..ad0733e 100644
+--- a/tawcroot/include/supervisor.h
++++ b/tawcroot/include/supervisor.h
+@@ -28,6 +28,15 @@ struct tawcroot_supervisor_args {
+ 	 * not the store). */
+ 	const char *store_host_path;
+ 
++	/* --exec-child: what its parent hands over instead of having it
++	 * looked up again. With `rootfs_fd` (0: absent) the directories are
++	 * inherited open under these numbers and the paths above are
++	 * canonical. The link store is LATENT if `store_latent`. */
++	int         rootfs_fd;
++	const int  *bind_fd;
++	const char *self_host_path;   /* NULL: ask the kernel */
++	int         store_latent;
++
+ 	/* Signal mask to install (never SIGSYS): 0 at the top-level entry,
+ 	 * the guest's pre-exec mask in --exec-child. */
+ 	uint64_t sigmask;
+diff --git a/tawcroot/src/chroot.c b/tawcroot/src/chroot.c
+index 16d8c84..35d6256 100644
+--- a/tawcroot/src/chroot.c
++++ b/tawcroot/src/chroot.c
+@@ -116,6 +116,8 @@ static long handle_chroot(const tawcroot_syscall_args *args, ucontext_t *uc)
+ 		return resv;
+ 	}
+ 
++	(void)tawc_fcntl((int)resv, F_SETFD, 0);
++
+ 	tawcroot_view_write_begin();
+ 	int old_root = tawcroot_rootfs_fd;
+ 	tawcroot_path_binds_reanchor(tawcroot_binds, tawcroot_n_binds,
+@@ -136,6 +138,8 @@ static long handle_chroot(const tawcroot_syscall_args *args, ucontext_t *uc)
+ 	if (single_threaded()) {
+ 		tawcroot_fd_forget_reserved(old_root);
+ 		tawc_close(old_root);
++	} else {
++		(void)tawc_fcntl(old_root, F_SETFD, FD_CLOEXEC);
+ 	}
+ 	return 0;
+ }
+diff --git a/tawcroot/src/exec_handler.c b/tawcroot/src/exec_handler.c
+index 1e1fa6a..a4c3b3e 100644
+--- a/tawcroot/src/exec_handler.c
++++ b/tawcroot/src/exec_handler.c
+@@ -53,10 +53,9 @@ _Static_assert(TAWCROOT_EXEC_STATE_MAX_BINDS == TAWCROOT_MAX_BINDS,
+ struct exec_scratch {
+ 	char path[EXEC_PATH_MAX];
+ 	char resolved[RESOLVED_MAX];
+-	/* Pointer arrays and strings, so the walks don't evict each
+-	 * other's page. */
+-	struct tawc_guest_reader ptr_reader;
+-	struct tawc_guest_reader str_reader;
++	/* argv, envp and their strings are on few pages, visited in turns:
++	 * one reader for every fourth page (reader_for). */
++	struct tawc_guest_reader reader[4];
+ 	struct tawc_loader_image img;
+ 	uint8_t pbuf[TAWC_LOADER_PHDR_MAX];
+ 	char interp[EXEC_PATH_MAX];
+@@ -66,6 +65,7 @@ struct exec_scratch {
+ 	const char   *bind_src[TAWCROOT_MAX_BINDS];
+ 	const char   *bind_dst[TAWCROOT_MAX_BINDS];
+ 	unsigned char bind_ro[TAWCROOT_MAX_BINDS];
++	int           bind_fd[TAWCROOT_MAX_BINDS];
+ 	struct tawcroot_view_snap view;
+ 	tawcroot_exec_state_header hdr;
+ 	/* Buffered writes to the state memfd: out[0] lands at out_off. */
+@@ -113,10 +113,16 @@ static struct exec_scratch *scratch_get(void)
+ 	}
+ 	if (!s) s = (struct exec_scratch *)anon_map(sizeof *s);
+ 	/* A reused slot's readers still cache an old exec's pages. */
+-	if (s) s->ptr_reader.len = s->str_reader.len = 0;
++	for (int i = 0; s && i < 4; i++) s->reader[i].len = 0;
+ 	return s;
+ }
+ 
++static struct tawc_guest_reader *reader_for(struct exec_scratch *s,
++                                            uintptr_t guest)
++{
++	return &s->reader[guest / TAWC_GUEST_PAGE % 4];
++}
++
+ static void scratch_put(struct exec_scratch *s)
+ {
+ 	uintptr_t off = (uintptr_t)s - (uintptr_t)g_slot;
+@@ -321,14 +327,15 @@ static long out_seek(struct exec_scratch *s, size_t off)
+ 
+ /* Count a guest pointer array (NULL = empty). Stops with -E2BIG past
+  * `max` entries — the pointers alone would already blow the budget. */
+-static long count_array(struct tawc_guest_reader *rd,
+-                        const char *const *arr, size_t max, size_t *out)
++static long count_array(struct exec_scratch *s, const char *const *arr,
++                        size_t max, size_t *out)
+ {
+ 	size_t n = 0;
+ 	if (arr) {
+ 		for (;;) {
+ 			uintptr_t p;
+-			if (tawc_guest_read(rd, &p, sizeof p, &arr[n]) < 0)
++			if (tawc_guest_read(reader_for(s, (uintptr_t)&arr[n]),
++			                    &p, sizeof p, &arr[n]) < 0)
+ 				return TAWC_EFAULT;
+ 			if (!p) break;
+ 			if (++n > max) return TAWC_E2BIG;
+@@ -346,7 +353,8 @@ static long collect_strings(struct exec_scratch *s, const char *const *arr,
+ 	size_t smax = max_arg_strlen();
+ 	for (size_t i = 0; i < n; i++) {
+ 		uintptr_t p;
+-		if (tawc_guest_read(&s->ptr_reader, &p, sizeof p, &arr[i]) < 0)
++		if (tawc_guest_read(reader_for(s, (uintptr_t)&arr[i]), &p,
++		                    sizeof p, &arr[i]) < 0)
+ 			return TAWC_EFAULT;
+ 		/* NULL here means the guest rewrote its array mid-exec. */
+ 		if (!p) return TAWC_EFAULT;
+@@ -356,7 +364,8 @@ static long collect_strings(struct exec_scratch *s, const char *const *arr,
+ 			if (len == lim) return TAWC_E2BIG;
+ 			size_t av;
+ 			const unsigned char *seg = tawc_guest_peek(
+-				&s->str_reader, (const char *)p + len, &av);
++				reader_for(s, p + len),
++				(const char *)p + len, &av);
+ 			if (!seg) return TAWC_EFAULT;
+ 			if (av > lim - len) av = lim - len;
+ 			size_t k = 0;
+@@ -467,10 +476,9 @@ static long prepare(struct exec_scratch *s, const char *path,
+ 	/* (2) Count, then check the pointer budget (bprm_stack_limits). */
+ 	size_t limit = arg_budget();
+ 	size_t argc = 0, envc = 0;
+-	r = count_array(&s->ptr_reader, argv, limit / sizeof(void *), &argc);
++	r = count_array(s, argv, limit / sizeof(void *), &argc);
+ 	if (r == 0)
+-		r = count_array(&s->ptr_reader, envp, limit / sizeof(void *),
+-		                &envc);
++		r = count_array(s, envp, limit / sizeof(void *), &envc);
+ 	if (r < 0) { tawc_close((int)probe); return r; }
+ 	size_t ptrs = ((argc ? argc : 1) + envc) * sizeof(void *);
+ 	size_t path_bytes = tawc_strlen(path) + 1;
+@@ -550,12 +558,19 @@ static long prepare(struct exec_scratch *s, const char *path,
+ 			s->bind_dst[i] = s->view.binds[i].dst;
+ 			s->bind_ro[i]  = (unsigned char)
+ 				s->view.binds[i].read_only;
++			s->bind_fd[i]  = s->view.binds[i].src_fd;
+ 		}
+ 		extras.n_binds  = nb;
+ 		extras.bind_src = s->bind_src;
+ 		extras.bind_dst = s->bind_dst;
+ 		extras.bind_ro  = s->bind_ro;
+ 		extras.root_ro  = (uint32_t)s->view.root_ro;
++		extras.rootfs_fd = s->view.root_fd;
++		extras.bind_fd  = s->bind_fd;
++		if (tawcroot_self_host_path_len > 0)
++			extras.self_host = tawcroot_self_host_path;
++		extras.store_latent = tawcroot_linkstore_state() ==
++				      TAWCROOT_STORE_LATENT;
+ 	}
+ 
+ 	if (r == 0) {
+diff --git a/tawcroot/src/exec_state.c b/tawcroot/src/exec_state.c
+index fcdf19d..782fb97 100644
+--- a/tawcroot/src/exec_state.c
++++ b/tawcroot/src/exec_state.c
+@@ -19,7 +19,8 @@ static size_t opt_len(const char *s)
+ size_t tawcroot_exec_state_extras_bytes(const tawcroot_exec_state_extras *ex)
+ {
+ 	if (!ex) return 0;
+-	size_t s = opt_len(ex->rootfs_host) + opt_len(ex->store_host);
++	size_t s = opt_len(ex->rootfs_host) + opt_len(ex->store_host) +
++		   opt_len(ex->self_host);
+ 	for (uint32_t i = 0; i < ex->n_binds; i++)
+ 		s += opt_len(ex->bind_src[i]) + opt_len(ex->bind_dst[i]);
+ 	return s;
+@@ -96,6 +97,10 @@ long tawcroot_exec_state_put_extras(tawcroot_exec_state_header *h,
+ 		             &h->rootfs_host_off);
+ 		if (!r) r = emit_opt(emit, ctx, len, ex->store_host,
+ 		                     &h->store_host_off);
++		if (!r) r = emit_opt(emit, ctx, len, ex->self_host,
++		                     &h->self_host_off);
++		h->rootfs_fd = ex->rootfs_fd;
++		h->store_latent = ex->store_latent ? 1 : 0;
+ 		h->n_binds = ex->n_binds;
+ 		for (uint32_t i = 0; i < ex->n_binds && !r; i++) {
+ 			r = emit_opt(emit, ctx, len, ex->bind_src[i],
+@@ -103,6 +108,7 @@ long tawcroot_exec_state_put_extras(tawcroot_exec_state_header *h,
+ 			if (!r) r = emit_opt(emit, ctx, len, ex->bind_dst[i],
+ 			                     &h->bind_dst_off[i]);
+ 			h->bind_ro[i] = ex->bind_ro ? ex->bind_ro[i] : 0;
++			h->bind_fd[i] = ex->bind_fd ? ex->bind_fd[i] : 0;
+ 		}
+ 		h->root_ro = ex->root_ro ? 1 : 0;
+ 		if (ex->identity) {
+@@ -189,6 +195,7 @@ long tawcroot_exec_state_read(const void *buf, size_t buf_size,
+ 		return TAWC_EINVAL;
+ 	OPT(h->rootfs_host_off);
+ 	OPT(h->store_host_off);
++	OPT(h->self_host_off);
+ 	for (uint32_t i = 0; i < h->n_binds; i++) {
+ 		REQ(h->bind_src_off[i]);
+ 		REQ(h->bind_dst_off[i]);
+@@ -208,11 +215,13 @@ long tawcroot_exec_state_read(const void *buf, size_t buf_size,
+ 	#define OPTSTR(off) ((off) ? strings + (off) : (const char *)0)
+ 	out->rootfs_host = OPTSTR(h->rootfs_host_off);
+ 	out->store_host  = OPTSTR(h->store_host_off);
++	out->self_host   = OPTSTR(h->self_host_off);
+ 	out->n_binds     = h->n_binds;
+ 	for (uint32_t i = 0; i < h->n_binds; i++) {
+ 		out->bind_src[i] = strings + h->bind_src_off[i];
+ 		out->bind_dst[i] = strings + h->bind_dst_off[i];
+ 		out->bind_ro[i]  = h->bind_ro[i] ? 1 : 0;
++		out->bind_fd[i]  = h->bind_fd[i] > 0 ? h->bind_fd[i] : 0;
+ 	}
+ 	#undef OPTSTR
+ 	out->root_ro = h->root_ro ? 1 : 0;
+@@ -222,6 +231,8 @@ long tawcroot_exec_state_read(const void *buf, size_t buf_size,
+ 	out->ipc_key_dev = h->ipc_key_dev;
+ 	out->ipc_key_ino = h->ipc_key_ino;
+ 	out->ipc_fd = h->ipc_fd >= 0 ? h->ipc_fd : -1;
++	out->rootfs_fd = h->rootfs_fd > 0 ? h->rootfs_fd : 0;
++	out->store_latent = h->store_latent ? 1 : 0;
+ 	return 0;
+ }
+ 
+diff --git a/tawcroot/src/linkstore.c b/tawcroot/src/linkstore.c
+index ccd9cb7..a68da76 100644
+--- a/tawcroot/src/linkstore.c
++++ b/tawcroot/src/linkstore.c
+@@ -767,7 +767,7 @@ static void canonicalise_store_path(void)
+ 		tawcroot_store_host_path_len = pos;
+ }
+ 
+-void tawcroot_linkstore_configure(const char *store_host_path)
++static void linkstore_reset(void)
+ {
+ 	g_state = TAWCROOT_STORE_OFF;
+ 	g_store_fd = -1;
+@@ -778,7 +778,21 @@ void tawcroot_linkstore_configure(const char *store_host_path)
+ 	tawcroot_store_host_path[0] = 0;
+ 	tawcroot_store_host_path_len = 0;
+ 	tawcroot_store_dev = 0;
++}
++
++void tawcroot_linkstore_configure_latent(const char *canonical)
++{
++	linkstore_reset();
++	long n = tawc_str_copy(tawcroot_store_host_path,
++			       sizeof tawcroot_store_host_path, canonical);
++	if (n <= 0) return;
++	tawcroot_store_host_path_len = (size_t)n;
++	g_state = TAWCROOT_STORE_LATENT;
++}
+ 
++void tawcroot_linkstore_configure(const char *store_host_path)
++{
++	linkstore_reset();
+ 	if (!store_host_path || store_host_path[0] != '/') return;
+ 	long n = tawc_str_copy(tawcroot_store_host_path,
+ 			       sizeof tawcroot_store_host_path,
+diff --git a/tawcroot/src/loader_exec.c b/tawcroot/src/loader_exec.c
+index c976f84..90ce116 100644
+--- a/tawcroot/src/loader_exec.c
++++ b/tawcroot/src/loader_exec.c
+@@ -240,6 +240,10 @@ void tawcroot_loader_exec_child(int state_fd)
+ 			.bind_ro          = st.bind_ro,
+ 			.n_binds          = st.n_binds,
+ 			.store_host_path  = st.store_host,
++			.rootfs_fd        = st.rootfs_fd,
++			.bind_fd          = st.bind_fd,
++			.self_host_path   = st.self_host,
++			.store_latent     = st.store_latent,
+ 			.sigmask          = st.sigmask & ~SIGSYS_BIT,
+ 		};
+ 		tawcroot_supervisor_init(&sa);
+diff --git a/tawcroot/src/path.c b/tawcroot/src/path.c
+index a2ac104..a4c633d 100644
+--- a/tawcroot/src/path.c
++++ b/tawcroot/src/path.c
+@@ -83,8 +83,14 @@ void tawcroot_set_guest_exe(int fd, const char *path)
+ 		tawcroot_set_guest_exe_path(path);
+ }
+ 
+-void tawcroot_init_self_host_path(void)
++void tawcroot_init_self_host_path(const char *known)
+ {
++	if (known) {
++		tawcroot_self_host_path_len = (size_t)tawc_str_copy(
++			tawcroot_self_host_path, sizeof tawcroot_self_host_path,
++			known);
++		return;
++	}
+ 	long n = tawc_readlinkat(AT_FDCWD, "/proc/self/exe",
+ 				 tawcroot_self_host_path,
+ 				 sizeof tawcroot_self_host_path - 1);
+@@ -108,7 +114,9 @@ long tawcroot_proc_fd_to_host_path(int fd, char *out, size_t out_cap)
+ 	if (!out || out_cap < 2) return TAWC_EINVAL;
+ 
+ 	char link[64];
+-	if (tawc_proc_fd_path(link, sizeof link, fd, 0) < 0)
++	if (fd == AT_FDCWD)
++		(void)tawc_str_copy(link, sizeof link, "/proc/self/cwd");
++	else if (tawc_proc_fd_path(link, sizeof link, fd, 0) < 0)
+ 		return TAWC_EINVAL;
+ 
+ 	long n = tawc_readlinkat(AT_FDCWD, link, out, out_cap - 1);
+@@ -474,18 +482,29 @@ int tawcroot_view_ordinary_dir(int fd, const char *suffix)
+ 	return rv;
+ }
+ 
++/* Bounded: a racing chroot may have the length not match. */
++static void copy_path(char *out, size_t cap, const char *in, size_t len)
++{
++	if (len >= cap) len = cap - 1;
++	memcpy(out, in, len);
++	out[len] = 0;
++}
++
+ static void view_snapshot_once(struct tawcroot_view_snap *out)
+ {
++	out->root_fd = tawcroot_rootfs_fd;
+ 	out->host_len = tawcroot_rootfs_fd >= 0
+ 		? tawcroot_rootfs_host_path_len : 0;
+-	memcpy(out->host, tawcroot_rootfs_host_path, sizeof out->host);
++	copy_path(out->host, sizeof out->host, tawcroot_rootfs_host_path,
++		  out->host_len);
+ 	out->root_ro = tawcroot_root_ro;
+ 	size_t nb = 0;
+ 	for (size_t i = 0; i < tawcroot_n_binds; i++) {
+ 		const struct tawcroot_bind *b = &tawcroot_binds[i];
+ 		if (!b->active) continue;
+-		memcpy(out->binds[nb].src, b->src, sizeof b->src);
+-		memcpy(out->binds[nb].dst, b->dst, sizeof b->dst);
++		out->binds[nb].src_fd = b->src_fd;
++		copy_path(out->binds[nb].src, sizeof b->src, b->src, b->src_len);
++		copy_path(out->binds[nb].dst, sizeof b->dst, b->dst, b->dst_len);
+ 		out->binds[nb].read_only = b->read_only;
+ 		nb++;
+ 	}
+@@ -608,6 +627,8 @@ long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
+ 	}
+ 
+ 	b->src_fd    = (int)resv;
++	/* Inherited by every exec, like the rootfs fd. */
++	(void)tawc_fcntl(b->src_fd, F_SETFD, 0);
+ 	b->read_only = read_only ? 1 : 0;
+ 	b->active    = 1;
+ 	b->dst_len   = n;
+@@ -626,6 +647,25 @@ long tawcroot_path_add_bind(const char *src_host, const char *dst_guest,
+ 	return 0;
+ }
+ 
++long tawcroot_path_add_bind_inherited(int src_fd, const char *src_host,
++				      const char *dst, int read_only)
++{
++	if (tawcroot_n_binds >= TAWCROOT_MAX_BINDS) return TAWC_ENOSPC;
++	struct tawcroot_bind *b = &tawcroot_binds[tawcroot_n_binds];
++	long sn = tawc_str_copy(b->src, sizeof b->src, src_host);
++	long dn = tawc_str_copy(b->dst, sizeof b->dst, dst);
++	if (sn < 0 || dn <= 0) return TAWC_EINVAL;
++	long e = tawcroot_fd_record_reserved(src_fd);
++	if (e) return e;
++	b->src_fd    = src_fd;
++	b->src_len   = (size_t)sn;
++	b->dst_len   = (size_t)dn;
++	b->read_only = read_only ? 1 : 0;
++	b->active    = 1;
++	tawcroot_n_binds++;
++	return 0;
++}
++
+ void tawcroot_path_binds_reanchor(struct tawcroot_bind *binds, size_t n_binds,
+ 				  const char *new_root)
+ {
+@@ -647,6 +687,7 @@ void tawcroot_path_binds_reanchor(struct tawcroot_bind *binds, size_t n_binds,
+ 		b->active  = 0;
+ 		b->dst_len = 0;
+ 		b->dst[0]  = 0;
++		(void)tawc_fcntl(b->src_fd, F_SETFD, FD_CLOEXEC);
+ 	}
+ }
+ 
+diff --git a/tawcroot/src/path_walk.c b/tawcroot/src/path_walk.c
+index 7bc66b6..2e49cef 100644
+--- a/tawcroot/src/path_walk.c
++++ b/tawcroot/src/path_walk.c
+@@ -160,46 +160,35 @@ static long splice_target(const char *suf, size_t len, size_t start,
+ }
+ 
+ /* Well-known-symlink memo: the readlink targets of the typical rootfs
+- * links (lib -> usr/lib, ...), read once per root view so the walk
+- * skips the syscall for the most common first components. Stale if the
+- * guest replaces one of these links mid-process (accepted). Two sets,
+- * swapped by pointer on rebuild (chroot), so a concurrent walk reads a
+- * complete set; a walk spanning two rebuilds is not covered. */
+-#define MEMO_MAX 8
+-
+-struct memo {
+-	unsigned char src_len, target_len;
+-	char src[16];
+-	char target[128];
++ * links (lib -> usr/lib, ...), read when a walk first meets one and then
++ * kept, so the walk skips the syscall for the most common first
++ * components. Stale if the guest replaces one of these links mid-process
++ * (accepted). Two sets, swapped by pointer on rebuild (chroot), so a
++ * concurrent walk reads a complete set; a walk spanning two rebuilds is
++ * not covered. */
++static const char *const g_memo_names[] = {
++	"lib", "lib64", "usr/lib64", "bin", "sbin", "usr/sbin", "var/run",
+ };
++#define MEMO_MAX (sizeof g_memo_names / sizeof g_memo_names[0])
++
++enum { MEMO_UNREAD, MEMO_BUSY, MEMO_LINK, MEMO_OTHER };
+ 
+ struct memo_set {
+-	size_t      n;
+-	struct memo e[MEMO_MAX];
++	int           root_fd;           /* of the view it belongs to */
++	unsigned char state[MEMO_MAX];
++	unsigned char target_len[MEMO_MAX];
++	char          target[MEMO_MAX][128];
+ };
+ 
+-static struct memo_set        g_memo_sets[2];
+-static const struct memo_set *g_memo;
++static struct memo_set  g_memo_sets[2];
++static struct memo_set *g_memo;
+ 
+ void tawcroot_path_memoize_well_known(void)
+ {
+-	static const char *const names[] = {
+-		"lib", "lib64", "usr/lib64", "bin", "sbin", "usr/sbin", "var/run",
+-	};
+ 	struct memo_set *set = g_memo == &g_memo_sets[0] ? &g_memo_sets[1]
+ 							 : &g_memo_sets[0];
+-	set->n = 0;
+-	for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+-		struct memo *m = &set->e[set->n];
+-		long n = TAWC_RAW(TAWC_SYS_readlinkat, tawcroot_rootfs_fd,
+-				  (long)names[i], (long)m->target,
+-				  (long)sizeof m->target, 0, 0);
+-		if (n <= 0 || (size_t)n >= sizeof m->target) continue;
+-		m->target_len = (unsigned char)n;
+-		m->src_len = (unsigned char)tawc_str_copy(m->src, sizeof m->src,
+-							  names[i]);
+-		set->n++;
+-	}
++	set->root_fd = tawcroot_rootfs_fd;
++	memset(set->state, MEMO_UNREAD, sizeof set->state);
+ 	__atomic_store_n(&g_memo, set, __ATOMIC_RELEASE);
+ 	tawcroot_path_prefix_forget();
+ }
+@@ -211,24 +200,38 @@ const void *tawcroot_path_memo_current(void)
+ 
+ void tawcroot_path_memo_restore(const void *memo)
+ {
+-	__atomic_store_n(&g_memo, (const struct memo_set *)memo,
++	__atomic_store_n(&g_memo, (struct memo_set *)(uintptr_t)memo,
+ 			 __ATOMIC_RELEASE);
+ 	tawcroot_path_prefix_forget();
+ }
+ 
+-/* Memoized target of the prefix suf[0..len) into `out`, or -1. */
+-static long memo_readlink(const struct memo_set *set, const char *suf,
++/* Memoized target of the prefix suf[0..len) into `out`, or -1. A thread
++ * that finds another one (or, in a fork child, its ghost) at a first read
++ * does without. */
++static long memo_readlink(struct memo_set *set, const char *suf,
+ 			  size_t len, char *out)
+ {
+-	if (!set) return -1;
+-	for (size_t i = 0; i < set->n; i++) {
+-		const struct memo *m = &set->e[i];
+-		if (m->src_len != len || memcmp(m->src, suf, len) != 0)
+-			continue;
+-		memcpy(out, m->target, m->target_len);
+-		return m->target_len;
++	if (!set || len > 9) return -1;
++	size_t i = 0;
++	while (i < MEMO_MAX && !(tawc_strlen(g_memo_names[i]) == len &&
++				 memcmp(g_memo_names[i], suf, len) == 0))
++		i++;
++	if (i == MEMO_MAX) return -1;
++	unsigned char st = __atomic_load_n(&set->state[i], __ATOMIC_ACQUIRE);
++	if (st == MEMO_UNREAD &&
++	    __atomic_compare_exchange_n(&set->state[i], &st, MEMO_BUSY, 0,
++					__ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
++		long n = TAWC_RAW(TAWC_SYS_readlinkat, set->root_fd,
++				  (long)g_memo_names[i], (long)set->target[i],
++				  (long)sizeof set->target[i], 0, 0);
++		st = n > 0 && (size_t)n < sizeof set->target[i] ? MEMO_LINK
++								: MEMO_OTHER;
++		if (st == MEMO_LINK) set->target_len[i] = (unsigned char)n;
++		__atomic_store_n(&set->state[i], st, __ATOMIC_RELEASE);
+ 	}
+-	return -1;
++	if (st != MEMO_LINK) return -1;
++	memcpy(out, set->target[i], set->target_len[i]);
++	return set->target_len[i];
+ }
+ 
+ /* Prefix cache: directories of the rootfs whose path a walk found free
+@@ -520,7 +523,7 @@ static long walk_rootfs(int root_fd, char *suf, size_t cap,
+ 	int    is_dir = resolved == 0;
+ 	int    reroute = 1;
+ 	struct prefix_probe probe = { .epoch = epoch };
+-	const struct memo_set *memo = __atomic_load_n(&g_memo, __ATOMIC_ACQUIRE);
++	struct memo_set *memo = __atomic_load_n(&g_memo, __ATOMIC_ACQUIRE);
+ 
+ 	for (;;) {
+ 		/* Only a rewrite of `suf` can bring it under a bind. */
+diff --git a/tawcroot/src/supervisor.c b/tawcroot/src/supervisor.c
+index ed8755b..d922b66 100644
+--- a/tawcroot/src/supervisor.c
++++ b/tawcroot/src/supervisor.c
+@@ -24,7 +24,7 @@
+  * guest thread's stack. */
+ TAWCROOT_FRAME_CAP_EXEMPT
+ 
+-void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
++static void open_view(const struct tawcroot_supervisor_args *args)
+ {
+ 	/* (1) Open the rootfs O_PATH. Reserve into the high-fd range so
+ 	 * the guest can't address it with low-numbered relative dirfds. */
+@@ -39,6 +39,8 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
+ 	long resv = tawcroot_fd_reserve((int)rfd);
+ 	if (resv < 0) tawc_exit_group(91);
+ 	tawcroot_rootfs_fd = (int)resv;
++	/* Every exec from here on hands it to the next tawcroot. */
++	(void)tawc_fcntl(tawcroot_rootfs_fd, F_SETFD, 0);
+ 
+ 	/* (2) The canonical host path (what getcwd and readlink report),
+ 	 * via /proc/self/fd: on Android /data/user/0/<pkg> is
+@@ -82,6 +84,35 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
+ 
+ 	/* (5.5) Hardlink-emulation store (linkstore.h); never fails hard. */
+ 	tawcroot_linkstore_configure(args->store_host_path);
++}
++
++/* Steps (1) to (5.5) for --exec-child. */
++static void inherit_view(const struct tawcroot_supervisor_args *args)
++{
++	if (tawcroot_fd_record_reserved(args->rootfs_fd) != 0)
++		tawc_exit_group(91);
++	tawcroot_rootfs_fd = args->rootfs_fd;
++	long n = tawc_str_copy(tawcroot_rootfs_host_path,
++			       sizeof tawcroot_rootfs_host_path,
++			       args->rootfs_host_path);
++	tawcroot_rootfs_host_path_len = n > 0 ? (size_t)n : 0;
++	/* The parent had it, or it wouldn't have come this far. */
++	tawc_usercopy_works = 1;
++	for (size_t i = 0; i < args->n_binds; i++)
++		if (tawcroot_path_add_bind_inherited(
++			    args->bind_fd[i], args->bind_src[i],
++			    args->bind_dst[i], args->bind_ro[i]) < 0)
++			tawc_exit_group(93);
++	if (args->store_latent)
++		tawcroot_linkstore_configure_latent(args->store_host_path);
++	else
++		tawcroot_linkstore_configure(args->store_host_path);
++}
++
++void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
++{
++	if (args->rootfs_fd > 0) inherit_view(args);
++	else open_view(args);
+ 
+ 	/* (6) Memoise well-known guest paths and initialise the dispatch
+ 	 * table BEFORE installing the handler. The handler reads both. */
+@@ -110,7 +141,7 @@ void tawcroot_supervisor_init(const struct tawcroot_supervisor_args *args)
+ 	 * `readlinkat(O_PATH-fd, "")` (the bypass glibc's realpath uses
+ 	 * for /proc/self/exe). Pinned for the life of the APK install,
+ 	 * so the value stays valid across subsequent execveats. */
+-	tawcroot_init_self_host_path();
++	tawcroot_init_self_host_path(args->self_host_path);
+ }
+ 
+ /* Parse "src:dst[:ro]" into a NUL-terminated `src_buf`, a NUL-
+diff --git a/tawcroot/tests/hosted/test_path_translate.c b/tawcroot/tests/hosted/test_path_translate.c
+index b69471f..2c16822 100644
+--- a/tawcroot/tests/hosted/test_path_translate.c
++++ b/tawcroot/tests/hosted/test_path_translate.c
+@@ -450,9 +450,11 @@ test(translate_readlink_counts)
+ 	} T[] = {
+ 		{ "/etc/probe",            N, 1 },
+ 		{ "/usr/lib/probe.so",     F, 3 },
+-		{ "/lib/probe.so",         F, 3 },   /* "lib" memoized */
+-		/* A leaf chain re-probes only the new leaf, and the two rows
+-		 * above made the walk remember "usr/lib". */
++		{ "/lib/probe.so",         F, 4 },
++		/* Now "lib" is memoized, and the two rows above made the walk
++		 * remember "usr/lib". */
++		{ "/lib/probe.so",         F, 1 },
++		/* A leaf chain re-probes only the new leaf. */
+ 		{ "/usr/lib/libfoo.so",    F, 3 },
+ 		/* "../d" keeps "a/" walked. */
+ 		{ "/a/b/c/leaf",           F, 5 },
+diff --git a/tawcroot/tests/hosted/test_proc_chroot.c b/tawcroot/tests/hosted/test_proc_chroot.c
+index d4c490e..e36c118 100644
+--- a/tawcroot/tests/hosted/test_proc_chroot.c
++++ b/tawcroot/tests/hosted/test_proc_chroot.c
+@@ -1761,7 +1761,7 @@ test(hosted_chroot_releases_old_root_slot)
+ }
+ 
+ /* A translation racing a chroot sees one view or the other: it waits
+- * out the swap (paused here in the memo rebuild) rather than finishing
++ * out the swap (paused here where it drops a bind) rather than finishing
+  * on a half-written view. */
+ static pid_t g_writer_tid;
+ static int   g_paused, g_reader_go, g_reader_rv = 1, g_reader_saw_pause = -1;
+@@ -1769,8 +1769,8 @@ static int   g_paused, g_reader_go, g_reader_rv = 1, g_reader_saw_pause = -1;
+ static bool pause_swap_hook(long nr, const long args[6], long *ret)
+ {
+ 	(void)ret;
+-	if (nr != TAWC_SYS_readlinkat || gettid() != g_writer_tid ||
+-	    strcmp((const char *)args[1], "lib") != 0 ||
++	if (nr != TAWC_SYS_fcntl || gettid() != g_writer_tid ||
++	    args[1] != F_SETFD || args[2] != FD_CLOEXEC ||
+ 	    __atomic_load_n(&g_reader_go, __ATOMIC_ACQUIRE))
+ 		return false;
+ 	__atomic_store_n(&g_paused, 1, __ATOMIC_RELEASE);
+@@ -1797,6 +1797,7 @@ test(hosted_chroot_swap_is_atomic_for_readers)
+ {
+ 	th_view v;
+ 	th_setup(&v, "chroot-atomic");
++	th_add_bind(&v, "/mnt");
+ 	g_reader_go = 0;
+ 	pthread_t t;
+ 	test_int_eq(pthread_create(&t, NULL, racing_reader, NULL), 0);
+@@ -1829,6 +1830,7 @@ test(hosted_chroot_swap_is_atomic_for_exec_snapshot)
+ {
+ 	th_view v;
+ 	th_setup(&v, "chroot-snap");
++	th_add_bind(&v, "/mnt");
+ 	g_reader_go = 0;
+ 	pthread_t t;
+ 	test_int_eq(pthread_create(&t, NULL, racing_snapshot, NULL), 0);
+@@ -1840,11 +1842,13 @@ test(hosted_chroot_swap_is_atomic_for_exec_snapshot)
+ 	test_int_eq(g_snap_saw_pause, 0);
+ 	test_int_eq((long)g_snap.host_len, (long)tawcroot_rootfs_host_path_len);
+ 	test_str_eq(g_snap.host, tawcroot_rootfs_host_path);
++	test_int_eq((long)g_snap.n_binds, 0);
++	test_int_eq(g_snap.root_fd, tawcroot_rootfs_fd);
+ 	th_teardown(&v);
+ }
+ 
+-/* A fork from another thread while the chroot is mid-swap (paused in
+- * the memo rebuild, view half-written): the child inherits an odd view
++/* A fork from another thread while the chroot is mid-swap (paused where
++ * it drops a bind, view half-written): the child inherits an odd view
+  * sequence with no writer. It rolls the view back to the old root
+  * instead of spinning forever. */
+ static int g_fork_status = -1;
+@@ -1878,6 +1882,7 @@ test(hosted_chroot_fork_mid_swap_child_rolls_back)
+ {
+ 	th_view v;
+ 	th_setup(&v, "chroot-fork");
++	th_add_bind(&v, "/mnt");
+ 	tawcroot_set_guest_exe_path("/usr/lib/probe.so");
+ 	g_reader_go = 0;
+ 	g_paused = 0;
+diff --git a/tawcroot/tests/unit/test_exec_state.c b/tawcroot/tests/unit/test_exec_state.c
+index 56983cd..493a778 100644
+--- a/tawcroot/tests/unit/test_exec_state.c
++++ b/tawcroot/tests/unit/test_exec_state.c
+@@ -27,6 +27,7 @@ test(exec_state_roundtrip_with_extras)
+ 	const char *src[] = { "/host/a", "/host/b" };
+ 	const char *dst[] = { "/a", "/b" };
+ 	const unsigned char ro[] = { 0, 1 };
++	const int fds[] = { 1001, 1002 };
+ 	tawc_identity id = { 0 };
+ 	id.ruid = id.euid = id.suid = id.fsuid = 994;
+ 	id.rgid = id.egid = id.sgid = id.fsgid = 994;
+@@ -38,6 +39,8 @@ test(exec_state_roundtrip_with_extras)
+ 		.n_binds = 2, .bind_src = src, .bind_dst = dst, .bind_ro = ro,
+ 		.root_ro = 1, .identity = &id, .sigmask = 0x1234,
+ 		.ipc_key_dev = 7, .ipc_key_ino = 9, .ipc_fd = 1100,
++		.rootfs_fd = 1000, .bind_fd = fds, .self_host = "/lib/self",
++		.store_latent = 1,
+ 	};
+ 
+ 	size_t need = tawcroot_exec_state_estimate_bytes("/bin/true", 3, argv,
+@@ -71,6 +74,10 @@ test(exec_state_roundtrip_with_extras)
+ 	test_int_eq((int)out.root_ro, 1);
+ 	test_int_eq((int)out.ipc_key_ino, 9);
+ 	test_int_eq(out.ipc_fd, 1100);
++	test_int_eq(out.rootfs_fd, 1000);
++	test_int_eq(out.bind_fd[1], 1002);
++	test_str_eq(out.self_host, "/lib/self");
++	test_int_eq(out.store_latent, 1);
+ 	test_int_eq(out.has_identity, 1);
+ 	test_int_eq((int)out.identity.fsgid, 994);
+ 	test_int_eq((int)out.identity.groups[1], 5);
+@@ -92,6 +99,8 @@ test(exec_state_minimal)
+ 	test_int_eq((int)out.envc, 0);
+ 	test_int_eq(out.exec_fd, -1);
+ 	test_ptr_eq(out.rootfs_host, NULL);
++	test_int_eq(out.rootfs_fd, 0);
++	test_ptr_eq(out.self_host, NULL);
+ 	test_int_eq(out.has_identity, 0);
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+
