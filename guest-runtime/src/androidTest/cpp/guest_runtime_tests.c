@@ -66,6 +66,7 @@ TEST(jintArray, warmStart)(JNIEnv *env, jclass c, jlong program, jobjectArray co
   if (result[0] < 0) throw_error(env, "warm_program_start");
   free_strings(arguments);
   free_strings(variables);
+  if (result[0] < 0) return NULL;
   const jintArray array = (*env)->NewIntArray(env, 2);
   if (array != NULL) (*env)->SetIntArrayRegion(env, array, 0, 2, result);
   return array;

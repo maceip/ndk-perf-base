@@ -144,48 +144,55 @@ int warm_program_start(warm_program *program, const char *const arguments[],
       .argument_count = (uint32_t)count_strings(arguments),
       .environment_count = (uint32_t)count_strings(environment),
   };
-  size_t bytes = 0;
-  for (int list = 0; list < 2; ++list) {
-    const char *const *strings = list == 0 ? arguments : environment;
-    for (; *strings != NULL; ++strings) bytes += strlen(*strings) + 1;
-  }
   if (request.argument_count == 0) {
     errno = EINVAL;
     return -1;
   }
+  char *directory = getcwd(NULL, 0);
+  if (directory == NULL) return -1;
+  const char *const directories[] = {directory, NULL};
+  const char *const *const lists[] = {directories, arguments, environment};
+  const int list_count = sizeof(lists) / sizeof(lists[0]);
+  size_t bytes = 0;
+  for (int list = 0; list < list_count; ++list) {
+    for (const char *const *string = lists[list]; *string != NULL; ++string) {
+      bytes += strlen(*string) + 1;
+    }
+  }
   if (bytes > WARM_START_MAX_BYTES ||
       request.argument_count + request.environment_count >
           WARM_START_MAX_STRINGS) {
+    free(directory);
     errno = E2BIG;
     return -1;
   }
   request.bytes = (uint32_t)bytes;
   char *data = malloc(bytes);
-  if (data == NULL) return -1;
+  if (data == NULL) {
+    free(directory);
+    errno = ENOMEM;
+    return -1;
+  }
   char *end = data;
-  for (int list = 0; list < 2; ++list) {
-    const char *const *strings = list == 0 ? arguments : environment;
-    for (; *strings != NULL; ++strings) {
-      const size_t size = strlen(*strings) + 1;
-      memcpy(end, *strings, size);
+  for (int list = 0; list < list_count; ++list) {
+    for (const char *const *string = lists[list]; *string != NULL; ++string) {
+      const size_t size = strlen(*string) + 1;
+      memcpy(end, *string, size);
       end += size;
     }
   }
+  free(directory);
 
   int sockets[2] = {-1, -1};
   int result = -1;
   int32_t id;
-  const int directory = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
-  if (directory < 0 ||
-      socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) != 0) {
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) != 0) {
     goto done;
   }
-  const int sent[4] = {descriptors[0], descriptors[1], descriptors[2],
-                       directory};
   if (!send_descriptors(program->control, "", 1, &sockets[1], 1)) goto done;
   close(sockets[1]);
   sockets[1] = -1;
-  if (!send_descriptors(sockets[0], &request, sizeof(request), sent, 4) ||
+  if (!send_descriptors(sockets[0], &request, sizeof(request), descriptors, 3) ||
       !send_all(sockets[0], data, bytes) || !receive_reply(sockets[0], &id)) {
     goto done;
   }
@@ -196,7 +203,6 @@ done:;
   const int error = errno;
   if (result < 0 && sockets[0] >= 0) close(sockets[0]);
   if (sockets[1] >= 0) close(sockets[1]);
-  if (directory >= 0) close(directory);
   free(data);
   errno = error;
   return result;

@@ -120,7 +120,7 @@ class GuestRuntimeTest {
     fun warmProgramRunsManyCopiesAtOnce() {
         withWarmProgram(program) { handle ->
             val threads = List(8) { index ->
-                thread {
+                thread(start = false) {
                     repeat(20) { round ->
                         val input = Pipe()
                         val output = Pipe()
@@ -130,7 +130,10 @@ class GuestRuntimeTest {
                         input.read.close()
                         if (output.readAll() != text || Native.warmWait(started) != 0) error("Wrong output")
                     }
-                }.also { it.setUncaughtExceptionHandler { _, e -> failure = e } }
+                }.also {
+                    it.setUncaughtExceptionHandler { _, e -> failure = e }
+                    it.start()
+                }
             }
             threads.forEach { it.join() }
             failure?.let { throw it }

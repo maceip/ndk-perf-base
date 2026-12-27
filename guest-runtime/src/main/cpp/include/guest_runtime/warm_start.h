@@ -45,7 +45,9 @@ int warm_program_start(warm_program *program, const char *const arguments[],
                        const int descriptors[3], pid_t *process);
 
 // Waits until the copy ends, closes started, and returns its status in the same
-// form as waitpid(). Returns -1 if the stopped process is gone.
+// form as waitpid(). Status 127 can also mean that the copy couldn't use the
+// working directory or a file descriptor. Returns -1 if the stopped process is
+// gone.
 int warm_program_wait(int started);
 
 // Ends the stopped process. Copies that are still running continue.

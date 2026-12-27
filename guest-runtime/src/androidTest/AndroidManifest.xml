@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
-            android:name=".FramesActivity"
+            android:name="io.github.maceip.guestruntime.FramesActivity"
             android:exported="false"
             android:showWhenLocked="true"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
