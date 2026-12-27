@@ -15,4 +15,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "NDK App Template"
 include(":app")
-include(":guest-runtime")
