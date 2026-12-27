@@ -51,11 +51,10 @@ TEST_P(MatmulTest, Portable) { check(matmul_portable); }
 TEST_P(MatmulTest, Best) { check(matmul); }
 
 #if defined(__aarch64__)
-TEST_P(MatmulTest, Neon) { check(matmul_neon); }
-
-TEST_P(MatmulTest, Sme2) {
-  if (!cpu_has_sme2()) GTEST_SKIP() << "This CPU doesn't have SME2";
-  check(matmul_sme2);
+TEST_P(MatmulTest, SupportedArmKernels) {
+  // The Android JUnit bridge reports GTEST_SKIP as an assertion failure.
+  check(matmul_neon);
+  if (cpu_has_sme2()) check(matmul_sme2);
 }
 #endif
 
