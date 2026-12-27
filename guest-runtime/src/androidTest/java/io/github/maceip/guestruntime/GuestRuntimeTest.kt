@@ -120,7 +120,7 @@ class GuestRuntimeTest {
     fun warmProgramRunsManyCopiesAtOnce() {
         withWarmProgram(program) { handle ->
             val threads = List(8) { index ->
-                thread {
+                thread(start = false) {
                     repeat(20) { round ->
                         val input = Pipe()
                         val output = Pipe()
@@ -130,7 +130,10 @@ class GuestRuntimeTest {
                         input.read.close()
                         if (output.readAll() != text || Native.warmWait(started) != 0) error("Wrong output")
                     }
-                }.also { it.setUncaughtExceptionHandler { _, e -> failure = e } }
+                }.also {
+                    it.setUncaughtExceptionHandler { _, e -> failure = e }
+                    it.start()
+                }
             }
             threads.forEach { it.join() }
             failure?.let { throw it }
@@ -233,17 +236,49 @@ class GuestRuntimeTest {
     }
 
     @Test
-    fun guestProcessIsNotAChildProcess() {
-        val child = ProcessBuilder(program, "spin").start()
+    fun guestProcessReportsEveryStatus() {
+        // The program returns how many arguments it has.
+        val expected = List(20) { 1 + it % 7 }
+        val statuses = expected.map { count ->
+            startGuest(program, *Array(count - 1) { "x" }, output = Pipe()).waitFor()
+        }
+        assertEquals(expected, statuses)
+    }
+
+    @Test
+    fun guestProcessOnlyRunsTheProgram() {
         val output = Pipe()
-        val guests = List(GuestProcess.maxCount) { startGuest(program, "spin", output = output) }
+        val process = startGuest(program, "blink", output = output)
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(output.read).bufferedReader().readLine()
+            val others = File("/proc/${process.pid}/task").list()!!.map { it.toInt() } - process.pid
+            assertTrue(others.isNotEmpty())
+            for (thread in others) {
+                val status = File("/proc/${process.pid}/task/$thread/status").readLines()
+                    .associate { it.substringBefore(":") to it.substringAfter(":").trim() }
+                assertEquals("S (sleeping)", status["State"], status["Name"])
+                // All signals but the two that can't be blocked.
+                assertEquals("fffffffffffbfeff", status["SigBlk"], status["Name"])
+            }
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
+    fun guestProcessIsNotAChildProcess() {
+        val child = ProcessBuilder(program, "blink").start()
+        val output = Pipe()
+        val guests = List(GuestProcess.maxCount) { startGuest(program, "blink", output = output) }
         try {
             assertFailsWith<IOException> { startGuest(program, output = output) }
             val childPid = tgidOf(child.inputStream.bufferedReader().readLine().toInt())
             // Android only looks for child processes from time to time.
             var counted = emptyList<Int>()
+            // Android also cleans up the memory of its own runtime after about 20 seconds.
+            val soonest = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
             val end = System.nanoTime() + TimeUnit.MINUTES.toNanos(6)
-            while (childPid !in counted && System.nanoTime() < end) {
+            while (System.nanoTime() < soonest || childPid !in counted && System.nanoTime() < end) {
                 Thread.sleep(1000)
                 counted = Regex("""PhantomProcessRecord \{\w+ (\d+):""")
                     .findAll(shell("dumpsys activity processes")).map { it.groupValues[1].toInt() }.toList()

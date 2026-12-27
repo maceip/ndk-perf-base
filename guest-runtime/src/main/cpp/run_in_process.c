@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <link.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #if defined(__aarch64__)
@@ -24,6 +26,10 @@
 #endif
 
 #define MAX_HEADERS 64
+#define MAX_THREADS 256
+
+// Nothing in an app uses it, and it does nothing by default.
+#define STOP_SIGNAL SIGURG
 
 struct image {
   uintptr_t entry;
@@ -178,6 +184,69 @@ _Noreturn static void jump(uintptr_t entry, uintptr_t *stack) {
   __builtin_unreachable();
 }
 
+static atomic_int stopped_count;
+static _Atomic pid_t stopped_threads[MAX_THREADS];
+
+static void stop_thread(int signal) {
+  (void)signal;
+  const uint64_t all = UINT64_MAX;
+  syscall(__NR_rt_sigprocmask, SIG_SETMASK, &all, NULL, sizeof(all));
+  const int index = atomic_fetch_add(&stopped_count, 1);
+  if (index < MAX_THREADS) {
+    atomic_store(&stopped_threads[index], (pid_t)syscall(__NR_gettid));
+  }
+  for (;;) syscall(__NR_ppoll, NULL, 0, NULL, NULL, 0);
+}
+
+static bool is_stopped(pid_t thread) {
+  for (int i = 0; i < MAX_THREADS; ++i) {
+    if (atomic_load(&stopped_threads[i]) == thread) return true;
+  }
+  return false;
+}
+
+// Android's runtime can't go on without its signal handlers. Its garbage
+// collector, for example, needs the one for SIGBUS, and crashed programs after
+// 20 seconds. Its threads also mustn't get the program's signals. The threads
+// may stop while they have locks, so from here on this can only use system
+// calls.
+static bool stop_other_threads(void) {
+  const struct sigaction action = {.sa_handler = stop_thread};
+  const int directory =
+      open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (directory < 0 || sigaction(STOP_SIGNAL, &action, NULL) != 0) return false;
+  const pid_t process = getpid();
+  // A thread can start another one before it stops, so look twice.
+  int complete = 0;
+  for (int round = 0; round < 2000 && complete < 2; ++round) {
+    bool all_stopped = true;
+    lseek(directory, 0, SEEK_SET);
+    _Alignas(uint64_t) char entries[1024];
+    long size;
+    while ((size = syscall(__NR_getdents64, directory, entries,
+                           sizeof(entries))) > 0) {
+      // Each entry has its size after two 8 byte numbers, and then its type and
+      // its name.
+      for (long i = 0; i < size; i += *(uint16_t *)(entries + i + 16)) {
+        pid_t thread = 0;
+        for (const char *c = entries + i + 19; *c >= '0' && *c <= '9'; ++c) {
+          thread = thread * 10 + (*c - '0');
+        }
+        if (thread == 0 || thread == process || is_stopped(thread)) continue;
+        all_stopped = false;
+        syscall(__NR_tgkill, process, thread, STOP_SIGNAL);
+      }
+    }
+    complete = all_stopped ? complete + 1 : 0;
+    if (!all_stopped) {
+      const struct timespec pause = {.tv_nsec = 1000000};
+      syscall(__NR_nanosleep, &pause, NULL);
+    }
+  }
+  close(directory);
+  return complete == 2;
+}
+
 // What execve() resets. The C library's functions would only change what it
 // remembers, because Android's runtime puts itself in between.
 static void reset_signals(void) {
@@ -250,6 +319,11 @@ int run_in_process(const char *const arguments[],
   ADD(AT_RANDOM, random);
   ADD(AT_NULL, 0);
 #undef ADD
+  if (!stop_other_threads()) {
+    static const char message[] = "The app's threads didn't stop\n";
+    write(2, message, sizeof(message) - 1);
+    syscall(__NR_exit_group, 127);
+  }
   reset_signals();
   jump(image.entry, stack);
 }

@@ -30,6 +30,17 @@ static int spin(void) {
   return 0;
 }
 
+// Prints its ID, and then uses a few percent of a core.
+static int blink(void) {
+  printf("%d\n", gettid());
+  fflush(stdout);
+  for (;;) {
+    for (volatile unsigned i = 0; i < 1000000; ++i) {
+    }
+    usleep(50000);
+  }
+}
+
 // Fills a frame with a color each time it reads "frame color". The frames are
 // descriptors 3, 4 and so on. Prints how many microseconds that took.
 static int draw(char **argv) {
@@ -71,6 +82,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (argc > 1 && strcmp(argv[1], "spin") == 0) return spin();
+  if (argc > 1 && strcmp(argv[1], "blink") == 0) return blink();
   if (argc > 1 && strcmp(argv[1], "draw") == 0) return draw(argv);
   char directory[512];
   printf("directory %s\n", getcwd(directory, sizeof(directory)));

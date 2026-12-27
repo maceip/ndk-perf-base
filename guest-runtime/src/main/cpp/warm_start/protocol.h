@@ -15,12 +15,15 @@
 #define WARM_START_READY 0
 #define WARM_START_HAS_THREADS 1
 
-// The request has four file descriptors: standard input, output and error, and
-// the working directory. It comes through a socket of its own.
+// The request has three file descriptors: standard input, output and error. It
+// comes through a socket of its own. The strings that follow are the working
+// directory, the arguments and the environment variables. The directory isn't a
+// descriptor, because SELinux doesn't let apps receive one for "/", where they
+// start.
 struct warm_start_request {
   uint32_t argument_count;
   uint32_t environment_count;
-  uint32_t bytes;  // Of the strings that follow, each with a 0 at its end.
+  uint32_t bytes;  // Of the strings, each with a 0 at its end.
 };
 
 // The replies to a request: first the process ID, then the status when it ended.

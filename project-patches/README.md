@@ -28,9 +28,9 @@ Patches 1 and 2 were measured on a Pixel 11 Pro XL. These are medians in ms of 2
 | 50 program starts in `bash` | 128.78 | 254.35 | 251.81 | 233.62 |
 | One program start | 2.21 | 8.18 | 7.93 | 7.89 |
 
-With those two, TAWC's tests on the phone fail in the same 9 places as without them.
+With all six patches, 1,083 of TAWC's tests pass on the phone, and the same 9 fail as without them.
 
-**Patches 5 and 6 haven't run on a phone.** In a Linux virtual machine on a Mac, with all six patches, a static program starts in 140 µs instead of 195 (56 without an engine), a dynamic one in 210 instead of 265 (84), and all 1,103 tests pass.
+**Patches 5 and 6 haven't been timed on a phone.** In a Linux virtual machine on a Mac, with all six patches, a static program starts in 140 µs instead of 195 (56 without an engine), a dynamic one in 210 instead of 265 (84), and all 1,103 tests pass.
 
 The patches are under TAWC's MIT licence, in `tawc/LICENSE.MIT`.
 
@@ -49,13 +49,15 @@ The phone was disconnected after 2 of 8 rounds, so these times for the first pat
 
 Requests that the patch doesn't touch also came out 1.5 to 4 times faster in these rounds, so only the gain for text is clearly larger than the noise.
 
-Pixels matched the original in 4,000 random requests, but error handling was added to the queued uploads after that. The second patch hasn't run on a phone, so no speedup is claimed for it. BionicX's own runtime test and real desktop apps haven't been run with either.
+On the phone, pixels match the original in 4,000 random requests. Programs that start with the second patch give the same output as before in a script of ordinary commands. BionicX's own runtime test passes with and without the patches in a Linux virtual machine, where it's meant to run; compiler warnings had to be allowed for both.
+
+The second patch hasn't been timed yet, so no speedup is claimed for it. Real desktop apps haven't been run with either.
 
 The patches are under BionicX's licence, in `bionicx/LICENSE`.
 
 ## android-on-linux
 
-Two patches for [android-on-linux](https://github.com/Meapri/android-on-linux), made against commit `bf2c883`. **They have never run on a phone, so there are no times for them yet.** The phone was disconnected before the first measurement.
+Two patches for [android-on-linux](https://github.com/Meapri/android-on-linux), made against commit `bf2c883`. **They work on a phone, but haven't been timed yet.** On a Pixel 11 Pro XL, five runs of the same work gave the same output with and without them, under the system call limits that Android has for apps: file commands, `tar`, `git`, Python with threads and signals, compiling with `gcc`, and pipelines.
 
 They are meant to make every program start cheaper:
 

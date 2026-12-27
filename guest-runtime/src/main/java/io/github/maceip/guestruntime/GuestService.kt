@@ -17,22 +17,31 @@ import kotlin.system.exitProcess
  */
 internal abstract class GuestService : Service() {
     private val binder = object : Binder() {
+        private lateinit var program: Runnable
+
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != START) return super.onTransact(code, data, reply, flags)
+            when (code) {
+                PREPARE -> prepare(data, reply!!)
+                // This has to be the main thread, which doesn't come back.
+                START -> Handler(Looper.getMainLooper()).post(program)
+                else -> return super.onTransact(code, data, reply, flags)
+            }
+            return true
+        }
+
+        private fun prepare(data: Parcel, reply: Parcel) {
             val command = data.readStrings()
             val environment = data.readStrings()
             val directory = data.createByteArray()!!
             val (input, output, error) = List(3) {
                 ParcelFileDescriptor.CREATOR.createFromParcel(data).detachFd()
             }
-            reply!!.writeInt(Process.myPid())
-            // This has to be the main thread, which doesn't come back.
-            Handler(Looper.getMainLooper()).post {
+            program = Runnable {
                 System.loadLibrary("guest_runtime")
                 runInProcess(command, environment, directory, input, output, error)
                 exitProcess(CANNOT_START)
             }
-            return true
+            reply.writeInt(Process.myPid())
         }
     }
 
@@ -48,7 +57,14 @@ internal abstract class GuestService : Service() {
     internal class Slot7 : GuestService()
 
     internal companion object {
-        const val START = IBinder.FIRST_CALL_TRANSACTION
+        /** Takes the program, and returns the process ID. */
+        const val PREPARE = IBinder.FIRST_CALL_TRANSACTION
+
+        /**
+         * Starts it, which stops all of the app's threads. So this has no reply, and the one for
+         * [PREPARE] has to have arrived.
+         */
+        const val START = IBinder.FIRST_CALL_TRANSACTION + 1
 
         /** What shells return if a program can't be started. */
         const val CANNOT_START = 127

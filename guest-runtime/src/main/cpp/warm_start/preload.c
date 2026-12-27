@@ -180,8 +180,8 @@ static bool find_start_block(int argc, char **argv, char **envp,
 // put them.
 static void become(int socket, const struct start_block *block) {
   struct warm_start_request request;
-  int descriptors[4];
-  if (receive(socket, &request, sizeof(request), descriptors, 4) <= 0) {
+  int descriptors[3];
+  if (receive(socket, &request, sizeof(request), descriptors, 3) <= 0) {
     quit(127);
   }
   const size_t words = (size_t)request.argument_count +
@@ -195,11 +195,14 @@ static void become(int socket, const struct start_block *block) {
   if (!read_all(socket, strings, request.bytes)) quit(127);
   CALL(close, socket, 0, 0, 0, 0);
 
+  if (CALL(chdir, strings, 0, 0, 0, 0) != 0) quit(127);
   const char *const end = strings + request.bytes;
   uintptr_t *word = block->arguments;
   *block->argument_count =
       request.argument_count + (uintptr_t)block->loader_arguments;
   char *string = strings;
+  while (*string != 0) ++string;
+  char *const program = ++string;
   for (uint32_t i = 0; i < request.argument_count + request.environment_count;
        ++i) {
     if (i == request.argument_count) {
@@ -221,18 +224,17 @@ static void become(int socket, const struct start_block *block) {
     word[i] = block->auxiliary[i];
   }
 
-  if (CALL(fchdir, descriptors[3], 0, 0, 0, 0) != 0) quit(127);
   for (int i = 0; i < 3; ++i) CALL(dup3, descriptors[i], i, 0, 0, 0);
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 3; ++i) {
     if (descriptors[i] > 2) CALL(close, descriptors[i], 0, 0, 0, 0);
   }
 
-  char *name = strings;
-  for (char *c = strings; *c != 0; ++c) {
+  char *name = program;
+  for (char *c = program; *c != 0; ++c) {
     if (*c == '/') name = c + 1;
   }
   if (&__progname != NULL) __progname = name;
-  if (&__progname_full != NULL) __progname_full = strings;
+  if (&__progname_full != NULL) __progname_full = program;
   CALL(prctl, PR_SET_NAME, name, 0, 0, 0);
 }
 
