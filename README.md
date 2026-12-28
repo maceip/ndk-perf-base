@@ -1,9 +1,19 @@
+<p align="center">
+  <img src="docs/masthead.png" width="100%" alt="ndk-perf-base — a native Android app template that recognizes the digit you draw">
+</p>
+
 # Android NDK performance template
 
 Draw a digit and the app recognizes it on the device. The Kotlin UI calls C++20
 through registered JNI methods. A dedicated thread renders with Vulkan 1.3 when
 available and draws into a CPU window buffer otherwise. Both renderers use the
 same recognition code and retain strokes across rotation.
+
+**[Use this template](https://github.com/maceip/ndk-perf-base/generate)** ·
+**[The illustrated page](https://maceip.github.io/ndk-perf-base/)** ·
+**[Hyperbionic](https://github.com/rpmred/hyperbionic/tree/main/research/ndk-perf)**
+
+---
 
 ## Start a project
 
@@ -124,10 +134,10 @@ by E. Alpaydin and F. Alimoglu (CC BY 4.0), which the test samples are from too.
 
 ## How to use this template in Visual Studio Code
 
-Warning: I struggled a lot to get this to work, and wasn't happy with the
-result. The C++ features are annoying to keep working, and I didn't find any
-answers about how to work with Kotlin or even Java in Android projects. Please
-send a PR if you figure out better instructions.
+> **Warning.** I struggled a lot to get this to work, and wasn't happy with the
+> result. The C++ features are annoying to keep working, and I didn't find any
+> answers about how to work with Kotlin or even Java in Android projects. Please
+> send a PR if you figure out better instructions.
 
 Open VSCode and open this directory to create the workspace.
 
@@ -141,13 +151,13 @@ editor: `./gradlew assemble`.
 
 Next you need to configure VSCode to use the generated `compile_commands.json`
 file. If you open a C++ file in the app project, VSCode may pop up a dialog in
-the bottom right of the window that will do that for you. If it doesn't, you can
-configure it manually:
+the bottom right of the window that will do this for you. If it doesn't, you
+can configure it manually:
 
-1. Run `find app/.cxx -name compile_commands.json` to find the files that were
+1. Run `find app/.cxx -name compile_commands.json` to find the fils that were
    generated.
 2. Open the C/C++: Edit Configurations (UI) window (ctrl+shift+P or cmd+shift+P
-   on macOS, then search for that)
+   on macOS, then search for that).
 3. (Optional) Add a new configuration for this build type, such as
    `Android Debug arm64-v8a` (the name doesn't have any special meaning, it's
    just for your benefit).
@@ -160,10 +170,16 @@ from; one per CMake build type and ABI combo. For example, you'll have
 `RelWithDebInfo/<some hash>/arm64-v8a` and `Debug/<some hash>/x86`. Pick
 whichever is appropriate for the config you're testing.
 
-Warning: The output location of `compile_commands.json` is not stable because
-AGP uses a hash of the CMake commands as part of the output directory as a way
-to share objects between identical build variants. This means that you may need
-to repeat these steps if you change your build.gradle.kts file. If the `find`
-command above is showing more than one hash for each CMake build type, you'll
-need to do a clean build and then rebuild to determine which path is the correct
-one. See https://issuetracker.google.com/232986281 for more information.
+> **Warning.** The output location of `compile_commands.json` is not stable
+> because AGP uses a hash of the CMake commands as part of the output directory
+> as a way to share objects between identical build variants. This means that
+> you may need to repeat these steps if you change your build.gradle.kts file.
+> The `find` command above is showing more than one hash for each CMake build
+> type, you'll need to do a clean build and then rebuild to determine which path
+> is the correct one. See https://issuetracker.google.com/232986281 for more
+> information.
+
+---
+
+<sub>Zero Clause BSD. Originally derived from
+[Dan Albert's NDK app template](https://github.com/DanAlbert/ndk-app-template).</sub>

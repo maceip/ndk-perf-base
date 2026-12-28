@@ -1,4 +1,4 @@
-name: Publish optimization guide to GitHub Pages
+name: Publish the illustrated page to GitHub Pages
 
 on:
   push:
@@ -17,24 +17,15 @@ concurrency:
 
 jobs:
   build:
-    name: Build Svelte + Coss UI site
+    name: Collect the static site
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci
-        working-directory: site
-      - run: npm run build
-        working-directory: site
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site/dist
+          path: site
 
   deploy:
     name: Deploy to GitHub Pages

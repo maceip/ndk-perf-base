@@ -3,25 +3,780 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Android NDK Performance Template — Interactive Optimization Guide</title>
+    <title>ndk-perf-base — a native Android app template</title>
+    <meta
+      name="description"
+      content="A native Android app template that recognizes the digit you draw on the device: C++20 through registered JNI, Vulkan 1.3 with a CPU fallback, NEON and SME2 kernels, ADPF frame pacing, and release checks that run on a phone."
+    />
+    <meta name="theme-color" content="#0a0a0b" />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d9488' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='16' rx='2'/%3E%3Crect x='9' y='9' width='6' height='6'/%3E%3Cpath d='M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3'/%3E%3C/svg%3E"
-    />
-    <meta
-      name="description"
-      content="Explore every native optimization in ndk-perf-base through interactive illustrations: unbuffered touch, registered JNI, NEON & SME2 kernels, Vulkan 1.3 pre-rotated SDF strokes, ADPF HintSession, and 16 KB ELF release checks."
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0b'/%3E%3Crect x='4' y='4' width='11' height='24' fill='%23d29a2b'/%3E%3Crect x='17' y='4' width='11' height='11' fill='%237a1f1b'/%3E%3Crect x='17' y='17' width='11' height='11' fill='%23ede5d5'/%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Anton&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="./crown.css" />
   </head>
-  <body class="bg-background text-foreground antialiased selection:bg-foreground selection:text-background">
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+  <body>
+    <a class="skip" href="#creed">Skip to the creed</a>
+
+    <!-- Figures, defined once and reused across the page. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+      <symbol id="fig-touch" viewBox="0 0 120 80">
+        <polyline
+          points="12,64 26,42 44,24 60,32 58,52 68,70"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+        />
+        <g fill="currentColor">
+          <circle cx="12" cy="64" r="3" />
+          <circle cx="26" cy="42" r="3" />
+          <circle cx="44" cy="24" r="3" />
+          <circle cx="60" cy="32" r="3" />
+          <circle cx="58" cy="52" r="3" />
+          <circle cx="68" cy="70" r="3" />
+        </g>
+      </symbol>
+
+      <symbol id="fig-jni" viewBox="0 0 120 80">
+        <g fill="currentColor">
+          <rect x="10" y="26" width="12" height="12" />
+          <rect x="26" y="26" width="12" height="12" />
+          <rect x="42" y="26" width="12" height="12" />
+          <rect x="58" y="26" width="12" height="12" />
+          <rect x="74" y="26" width="12" height="12" />
+          <rect x="90" y="26" width="12" height="12" />
+        </g>
+        <rect
+          x="10"
+          y="48"
+          width="12"
+          height="12"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        />
+        <line x1="10" y1="16" x2="102" y2="16" stroke="currentColor" stroke-width="1" />
+        <line x1="10" y1="70" x2="102" y2="70" stroke="currentColor" stroke-width="1" />
+      </symbol>
+
+      <symbol id="fig-net" viewBox="0 0 120 80">
+        <g stroke="currentColor" stroke-width="0.6" opacity="0.55">
+          <line x1="20" y1="14" x2="60" y2="10" />
+          <line x1="20" y1="14" x2="60" y2="26" />
+          <line x1="20" y1="32" x2="60" y2="26" />
+          <line x1="20" y1="32" x2="60" y2="42" />
+          <line x1="20" y1="50" x2="60" y2="42" />
+          <line x1="20" y1="50" x2="60" y2="58" />
+          <line x1="20" y1="68" x2="60" y2="58" />
+          <line x1="20" y1="68" x2="60" y2="74" />
+          <line x1="60" y1="10" x2="100" y2="24" />
+          <line x1="60" y1="26" x2="100" y2="24" />
+          <line x1="60" y1="42" x2="100" y2="42" />
+          <line x1="60" y1="58" x2="100" y2="42" />
+          <line x1="60" y1="74" x2="100" y2="60" />
+          <line x1="60" y1="58" x2="100" y2="60" />
+        </g>
+        <g fill="currentColor">
+          <circle cx="20" cy="14" r="3" />
+          <circle cx="20" cy="32" r="3" />
+          <circle cx="20" cy="50" r="3" />
+          <circle cx="20" cy="68" r="3" />
+          <circle cx="60" cy="10" r="3" />
+          <circle cx="60" cy="26" r="3" />
+          <circle cx="60" cy="42" r="3" />
+          <circle cx="60" cy="58" r="3" />
+          <circle cx="60" cy="74" r="3" />
+          <circle cx="100" cy="24" r="3" />
+          <circle cx="100" cy="42" r="3" />
+          <circle cx="100" cy="60" r="3" />
+        </g>
+      </symbol>
+
+      <symbol id="fig-capsule" viewBox="0 0 120 80">
+        <rect
+          x="12"
+          y="14"
+          width="96"
+          height="52"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1"
+          stroke-dasharray="3 3"
+          opacity="0.7"
+        />
+        <path
+          d="M34 54 L86 26"
+          stroke="currentColor"
+          stroke-width="14"
+          stroke-linecap="round"
+          opacity="0.3"
+        />
+        <path d="M34 54 L86 26" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="34" cy="54" r="7" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="86" cy="26" r="7" fill="none" stroke="currentColor" stroke-width="1.5" />
+      </symbol>
+
+      <symbol id="fig-pace" viewBox="0 0 120 80">
+        <g fill="currentColor">
+          <rect x="12" y="42" width="10" height="26" />
+          <rect x="28" y="34" width="10" height="34" />
+          <rect x="44" y="46" width="10" height="22" />
+          <rect x="60" y="30" width="10" height="38" />
+          <rect x="76" y="44" width="10" height="24" />
+          <rect x="92" y="38" width="10" height="30" />
+        </g>
+        <line
+          x1="6"
+          y1="30"
+          x2="114"
+          y2="30"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-dasharray="4 3"
+        />
+      </symbol>
+
+      <symbol id="fig-release" viewBox="0 0 120 80">
+        <g fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="14" y="16" width="92" height="12" />
+          <rect x="14" y="34" width="92" height="12" />
+          <rect x="14" y="52" width="92" height="12" />
+        </g>
+        <rect x="14" y="16" width="92" height="12" fill="currentColor" />
+        <line x1="14" y1="74" x2="106" y2="74" stroke="currentColor" stroke-width="1" />
+      </symbol>
+
+      <symbol id="fig-grid" viewBox="0 0 120 80">
+        <g fill="currentColor">
+          <rect x="30" y="10" width="10" height="10" />
+          <rect x="40" y="10" width="10" height="10" />
+          <rect x="50" y="10" width="10" height="10" />
+          <rect x="60" y="10" width="10" height="10" />
+          <rect x="70" y="20" width="10" height="10" />
+          <rect x="60" y="30" width="10" height="10" />
+          <rect x="50" y="30" width="10" height="10" />
+          <rect x="40" y="40" width="10" height="10" />
+          <rect x="50" y="40" width="10" height="10" />
+          <rect x="60" y="40" width="10" height="10" />
+          <rect x="70" y="50" width="10" height="10" />
+          <rect x="60" y="60" width="10" height="10" />
+          <rect x="50" y="60" width="10" height="10" />
+          <rect x="40" y="60" width="10" height="10" />
+          <rect x="30" y="60" width="10" height="10" />
+        </g>
+        <rect
+          x="30"
+          y="10"
+          width="50"
+          height="60"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="0.5"
+          opacity="0.4"
+        />
+      </symbol>
+    </svg>
+
+    <header class="aperture" id="top">
+      <div class="aperture__top">
+        <p class="label">ndk-perf-base</p>
+        <p class="label">Android NDK template</p>
+      </div>
+
+      <div class="aperture__stage">
+        <div class="aperture__title">
+          <h1 class="aperture__word">
+            <span>NDK</span>
+            <span>PERF</span>
+            <span class="cut">BASE</span>
+          </h1>
+          <p class="aperture__sub">
+            Draw a digit and the app recognizes it on the device. Kotlin calls C++20 through
+            registered JNI, and a dedicated thread renders with Vulkan 1.3 — or on the CPU when
+            the GPU cannot.
+          </p>
+        </div>
+
+        <div class="aperture__strip">
+          <div class="aperture__cell aperture__cell--ochre">
+            <p class="label">01 Touch</p>
+            <figure><svg viewBox="0 0 120 80"><use href="#fig-touch" /></svg></figure>
+          </div>
+          <div class="aperture__cell aperture__cell--oxblood">
+            <p class="label">02 Recognize</p>
+            <figure><svg viewBox="0 0 120 80"><use href="#fig-net" /></svg></figure>
+          </div>
+          <div class="aperture__cell aperture__cell--slate">
+            <p class="label">03 Render</p>
+            <figure><svg viewBox="0 0 120 80"><use href="#fig-capsule" /></svg></figure>
+          </div>
+          <div class="aperture__cell aperture__cell--ink">
+            <p class="label">04 Pace</p>
+            <figure><svg viewBox="0 0 120 80"><use href="#fig-pace" /></svg></figure>
+          </div>
+        </div>
+      </div>
+
+      <div class="aperture__bottom">
+        <p class="label">A working app, not a skeleton</p>
+        <a class="aperture__cta" href="https://github.com/maceip/ndk-perf-base/generate">
+          Use this template <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </header>
+
+    <main>
+      <!-- ACT I -->
+      <section class="act act--cream" id="creed">
+        <div class="wrap">
+          <div class="act__head">
+            <p class="act__numeral">01</p>
+            <div>
+              <p class="label label--ink">Act I — The creed</p>
+              <h2 class="display display--lg act__title">Why this exists</h2>
+              <p class="act__lede">Six articles, each with the evidence beside it.</p>
+            </div>
+          </div>
+
+          <ol class="creed__list">
+            <li class="creed__article">
+              <p class="creed__numeral">I</p>
+              <p class="creed__text">
+                The sample is not the app.
+                <span class="creed__note">
+                  Google's own NDK samples say so in their README: “The samples in this repository
+                  are generally not a good starting point for a production quality app.”
+                </span>
+              </p>
+            </li>
+            <li class="creed__article">
+              <p class="creed__numeral">II</p>
+              <p class="creed__text">
+                The tools arrive unfinished, and the combination that works is written down
+                nowhere.
+                <span class="creed__note">
+                  NDK r31 beta 1, Android Gradle plugin 9.7.0-alpha01, Gradle
+                  9.10.0-milestone-3, Kotlin 2.5.20-Beta1, CMake 4.4.5 and compile SDK 37.2. Every
+                  one of them is a preview.
+                </span>
+              </p>
+            </li>
+            <li class="creed__article">
+              <p class="creed__numeral">III</p>
+              <p class="creed__text">
+                The difficulty is never the code you write. It is the <em>plumbing</em> you never
+                see.
+                <span class="creed__note">
+                  16 KB page alignment, a version script that hides every symbol but one,
+                  link-time optimization, and test libraries that must never reach a release APK.
+                </span>
+              </p>
+            </li>
+            <li class="creed__article">
+              <p class="creed__numeral">IV</p>
+              <p class="creed__text">
+                A speed you cannot measure is a rumour.
+                <span class="creed__note">
+                  The repository measures itself against its own merge base on a phone: ten
+                  alternating rounds on one pinned core, and a Mann-Whitney U test that only fails
+                  a change at p &lt; 0.01.
+                </span>
+              </p>
+            </li>
+            <li class="creed__article">
+              <p class="creed__numeral">V</p>
+              <p class="creed__text">
+                Every new project rediscovers the same answers, and each one gets a different
+                subset wrong.
+                <span class="creed__note">
+                  The renamer rewrites six files and moves the package directories, refusing to
+                  overwrite anything, and CI runs it on every build.
+                </span>
+              </p>
+            </li>
+            <li class="creed__article">
+              <p class="creed__numeral">VI</p>
+              <p class="creed__text">
+                So the template is not a skeleton. It is a <em>finished app</em>.
+                <span class="creed__note">
+                  It draws, it recognizes, it renders two ways, and it checks its own release.
+                </span>
+              </p>
+            </li>
+          </ol>
+
+          <div class="creed__profession">
+            <p class="label">The profession</p>
+            <p>
+              The sample is not the app. The app is the sample, finished — renamed in one command,
+              measured on a phone, shipped without surprises.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACT II -->
+      <section class="act act--ink" id="instrument">
+        <div class="wrap">
+          <div class="act__head">
+            <p class="act__numeral">02</p>
+            <div>
+              <p class="label">Act II — The instrument</p>
+              <h2 class="display display--lg act__title">Draw a digit</h2>
+              <p class="act__lede">
+                This is not an illustration. The page is running the app's own rasterizer and its
+                own trained weights, ported from <code>digit_image.cpp</code> and
+                <code>digit_network.cpp</code>. What you draw is scaled into a 20 × 20 box,
+                centered on the ink, rasterized into 28 × 28 and scored by the same 784 → 128 → 10
+                network the phone uses.
+              </p>
+            </div>
+          </div>
+
+          <div class="instrument">
+            <div class="frame frame--slate instrument__panel">
+              <p class="label">The stroke</p>
+              <div class="pad">
+                <canvas
+                  class="pad__canvas"
+                  id="pad"
+                  width="280"
+                  height="280"
+                  aria-label="Drawing area. Draw a digit with a pointer, or use the sample buttons below."
+                ></canvas>
+              </div>
+              <div class="pad__actions">
+                <button class="button" type="button" data-preset="3">Sample 3</button>
+                <button class="button" type="button" data-preset="8">Sample 8</button>
+                <button class="button" type="button" data-preset="5">Sample 5</button>
+                <button class="button button--quiet" type="button" id="clear">Clear</button>
+              </div>
+              <p class="pad__hint" id="pad-status">Draw a digit, or press a sample.</p>
+            </div>
+
+            <div class="frame frame--ink instrument__panel">
+              <p class="label">The 28 × 28 input</p>
+              <div class="tensor">
+                <canvas class="tensor__canvas" id="tensor" width="28" height="28"></canvas>
+              </div>
+              <p class="pad__hint">
+                Ink in a 20 × 20 box, centered on the length-weighted ink, drawn with round-ended
+                strokes of radius 1.2.
+              </p>
+            </div>
+
+            <div class="frame frame--ochre instrument__panel">
+              <p class="label label--ink">The answer</p>
+              <p class="readout" id="readout" aria-live="polite">—</p>
+              <ol class="scores" id="scores"></ol>
+              <p class="pad__hint pad__hint--ink" id="weights-status">Loading the weights…</p>
+            </div>
+          </div>
+
+          <p class="ledger__note">
+            Weights: 101,770 floats, 407,080 bytes, compiled into <code>libapp.so</code> with
+            <code>#embed</code>. The two matrix products are single-row, so on a phone they always
+            take the NEON kernel.
+          </p>
+        </div>
+      </section>
+
+      <!-- ACT III -->
+      <section class="act act--ink" id="body">
+        <div class="wrap">
+          <div class="act__head">
+            <p class="act__numeral">03</p>
+            <div>
+              <p class="label">Act III — The body</p>
+              <h2 class="display display--lg act__title">One frame, end to end</h2>
+              <p class="act__lede">Six organs, in the order the data passes through them.</p>
+            </div>
+          </div>
+
+          <div class="frames frames--2">
+            <article class="frame frame--ink" data-rail style="--from: -6%">
+              <p class="frame__numeral">01</p>
+              <h3 class="display display--sm frame__title">The finger arrives unbuffered</h3>
+              <p class="frame__body">
+                <code>DrawingView</code> is a <code>SurfaceView</code>. On the first touch it asks
+                for unbuffered dispatch, and on every move it replays the historical samples
+                Android batched into the event. Coordinates are pixels relative to the centre of
+                the view, so the drawing stays centered when the surface changes size.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Call</span><span class="spec__val">requestUnbufferedDispatch</span></li>
+                <li><span class="spec__key">Samples</span><span class="spec__val">getHistoricalX / getHistoricalY</span></li>
+                <li><span class="spec__key">File</span><span class="spec__val">DrawingView.kt</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-touch" /></svg></figure>
+            </article>
+
+            <article class="frame frame--slate" data-rail style="--from: 6%">
+              <p class="frame__numeral">02</p>
+              <h3 class="display display--sm frame__title">Six natives, registered by hand</h3>
+              <p class="frame__body">
+                <code>JNI_OnLoad</code> resolves the class, then <code>RegisterNatives</code>
+                binds six methods. The version script exports exactly one symbol and hides the
+                rest, so nothing can be reached by name. A test asserts there are exactly six.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Binding</span><span class="spec__val">RegisterNatives in JNI_OnLoad</span></li>
+                <li><span class="spec__key">Exported</span><span class="spec__val">JNI_OnLoad, and nothing else</span></li>
+                <li><span class="spec__key">File</span><span class="spec__val">app.cpp, libapp.map.txt</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-jni" /></svg></figure>
+            </article>
+
+            <article class="frame frame--oxblood" data-rail style="--from: -6%">
+              <p class="frame__numeral">03</p>
+              <h3 class="display display--sm frame__title">784 → 128 → 10</h3>
+              <p class="frame__body">
+                The strokes are scaled into a 20 × 20 box, centered on the length-weighted ink and
+                rasterized with the same round-ended coverage the GPU uses. Weights are compiled
+                into the library. The two products are single-row, so on arm64 they always take
+                the NEON kernel; SME2 waits for five rows and a thousand multiply-adds.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Weights</span><span class="spec__val">digits.bin, via #embed</span></li>
+                <li><span class="spec__key">Activation</span><span class="spec__val">ReLU, no softmax</span></li>
+                <li><span class="spec__key">Files</span><span class="spec__val">digit_image.cpp, digit_network.cpp, matmul.cpp</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-grid" /></svg></figure>
+            </article>
+
+            <article class="frame frame--ink" data-rail style="--from: 6%">
+              <p class="frame__numeral">04</p>
+              <h3 class="display display--sm frame__title">No render passes, no compositor rotation</h3>
+              <p class="frame__body">
+                Each segment becomes one instance of four vertices. Coverage is computed
+                analytically per fragment — <code>clamp(radius + 0.5 − distance, 0, 1)</code> —
+                not sampled from a texture. The four surface rotations are folded into a
+                push-constant matrix, so the app draws sideways itself. Without Vulkan 1.3 the
+                same formula runs on the CPU.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Draw</span><span class="spec__val">vkCmdDraw(4, segments)</span></li>
+                <li><span class="spec__key">Path</span><span class="spec__val">Vulkan 1.3 dynamic rendering</span></li>
+                <li><span class="spec__key">Fallback</span><span class="spec__val">ANativeWindow lock, same coverage</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-capsule" /></svg></figure>
+            </article>
+
+            <article class="frame frame--slate" data-rail style="--from: -6%">
+              <p class="frame__numeral">05</p>
+              <h3 class="display display--sm frame__title">The app says how long a frame took</h3>
+              <p class="frame__body">
+                A thread that sleeps between frames looks idle, so the system lowers its clock. A
+                hint session on the canvas thread reports the real work duration, and the target
+                follows the display's actual refresh period. The clock starts after the fence
+                wait, so waiting is never counted as work.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Report</span><span class="spec__val">APerformanceHint_reportActualWorkDuration</span></li>
+                <li><span class="spec__key">Target</span><span class="spec__val">AChoreographer refresh-rate callback</span></li>
+                <li><span class="spec__key">File</span><span class="spec__val">hint_session.h, digit_canvas.cpp</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-pace" /></svg></figure>
+            </article>
+
+            <article class="frame frame--ochre" data-rail style="--from: 6%">
+              <p class="frame__numeral">06</p>
+              <h3 class="display display--sm frame__title">What ships is checked</h3>
+              <p class="frame__body">
+                Link-time optimization on every configuration but debug. Native tests and their
+                Prefab dependencies exist only in debug and releaseCheck, and a script fails the
+                build if a test library or a JUnit marker reaches the release APK. releaseCheck is
+                release code signed with the debug key, so device tests can run against it.
+              </p>
+              <ul class="spec">
+                <li><span class="spec__key">Optimize</span><span class="spec__val">-flto on every non-debug build</span></li>
+                <li><span class="spec__key">Guard</span><span class="spec__val">tools/check_release.py</span></li>
+                <li><span class="spec__key">Variant</span><span class="spec__val">releaseCheck: release code, debug key</span></li>
+              </ul>
+              <figure class="frame__figure"><svg viewBox="0 0 120 80"><use href="#fig-release" /></svg></figure>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACT IV -->
+      <section class="act act--ink" id="ledger">
+        <div class="wrap">
+          <div class="act__head">
+            <p class="act__numeral">04</p>
+            <div>
+              <p class="label">Act IV — The ledger</p>
+              <h2 class="display display--lg act__title">The numbers it is built on</h2>
+              <p class="act__lede">
+                Every figure below is read from a build file or the source, not from a benchmark
+                run.
+              </p>
+            </div>
+          </div>
+
+          <div class="frames frames--2">
+            <div class="frame frame--ink ledger__frame">
+              <h3 class="display display--sm frame__title">Toolchain</h3>
+              <table class="ledger">
+                <caption>Every component is a preview</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Component</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Set in</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>NDK</td><td>31.0.16996043</td><td>app/build.gradle.kts</td></tr>
+                  <tr><td>Android Gradle plugin</td><td>9.7.0-alpha01</td><td>gradle/libs.versions.toml</td></tr>
+                  <tr><td>Gradle</td><td>9.10.0-milestone-3</td><td>gradle-wrapper.properties</td></tr>
+                  <tr><td>Kotlin</td><td>2.5.20-Beta1</td><td>gradle/libs.versions.toml</td></tr>
+                  <tr><td>CMake</td><td>4.4.5</td><td>app/build.gradle.kts</td></tr>
+                  <tr><td>Compile SDK</td><td>37.2</td><td>app/build.gradle.kts</td></tr>
+                  <tr><td>Target / min SDK</td><td>37 / 24</td><td>app/build.gradle.kts</td></tr>
+                  <tr><td>JVM target</td><td>21</td><td>app/build.gradle.kts</td></tr>
+                  <tr><td>C++</td><td>C++20</td><td>CMakeLists.txt</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="frame frame--ink ledger__frame">
+              <h3 class="display display--sm frame__title">Constants</h3>
+              <table class="ledger">
+                <caption>Read from the source</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">What</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Where</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>Weights</td><td>101,770 floats · 407,080 bytes</td><td>digit_network.cpp</td></tr>
+                  <tr><td>Network</td><td>784 → 128 → 10</td><td>digit_network.cpp</td></tr>
+                  <tr><td>Input image</td><td>28 × 28, ink in a 20 × 20 box</td><td>digit_image.cpp</td></tr>
+                  <tr><td>Stroke radius</td><td>1.2 px, round ends</td><td>digit_image.cpp</td></tr>
+                  <tr><td>Segment</td><td>4 vertices, one instance each</td><td>renderer.cpp</td></tr>
+                  <tr><td>Frames in flight</td><td>1</td><td>renderer.h</td></tr>
+                  <tr><td>SME2 gate</td><td>≥ 5 rows and ≥ 1,000 multiply-adds</td><td>matmul.cpp</td></tr>
+                  <tr><td>Benchmark rounds</td><td>10, alternating</td><td>CompareBenchmarksTask.kt</td></tr>
+                  <tr><td>Significance</td><td>Mann-Whitney U, p &lt; 0.01</td><td>BenchmarkComparison.kt</td></tr>
+                  <tr><td>Slowdown threshold</td><td>5 %</td><td>NativeChecksExtension.kt</td></tr>
+                  <tr><td>Exported symbols</td><td>1</td><td>libapp.map.txt</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="dispatcher">
+            <div class="dispatcher__head">
+              <h3 class="display display--sm">The dispatcher</h3>
+              <p class="prose">
+                <code>matmul</code> chooses a kernel at run time. Move the shape and the answer
+                changes — this is the real condition from <code>matmul.cpp</code>, not a model of
+                it.
+              </p>
+            </div>
+
+            <div class="dispatcher__controls">
+              <div class="field">
+                <label for="rows">Rows (M)</label>
+                <input id="rows" type="number" min="1" max="512" value="1" />
+              </div>
+              <div class="field">
+                <label for="inner">Inner (K)</label>
+                <input id="inner" type="number" min="1" max="784" value="784" />
+              </div>
+              <div class="field">
+                <label for="cols">Columns (N)</label>
+                <input id="cols" type="number" min="1" max="512" value="128" />
+              </div>
+              <div class="field field--check">
+                <input id="sme2" type="checkbox" checked />
+                <label for="sme2">CPU reports SME2</label>
+              </div>
+            </div>
+
+            <div class="dispatcher__presets">
+              <button class="button" type="button" data-shape="1,784,128">Digit layer 1</button>
+              <button class="button" type="button" data-shape="1,128,10">Digit layer 2</button>
+              <button class="button" type="button" data-shape="8,8,8">8 × 8</button>
+              <button class="button" type="button" data-shape="12,12,12">12 × 12</button>
+              <button class="button" type="button" data-shape="64,64,64">64 × 64</button>
+              <button class="button" type="button" data-shape="256,256,256">256 × 256</button>
+            </div>
+
+            <div class="verdict" aria-live="polite">
+              <p class="verdict__kernel" id="verdict-kernel">NEON</p>
+              <p class="verdict__why" id="verdict-why"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACT V -->
+      <section class="act act--ink" id="checks">
+        <div class="wrap">
+          <div class="act__head">
+            <p class="act__numeral">05</p>
+            <div>
+              <p class="label">Act V — The checks</p>
+              <h2 class="display display--lg act__title">Three questions before you ship</h2>
+              <p class="act__lede">
+                With a phone connected, <code>./gradlew checkNative</code> answers all three. They
+                are a Gradle plugin in <code>native-checks</code>, and other apps can use it too.
+              </p>
+            </div>
+          </div>
+
+          <div class="frames frames--3">
+            <article class="frame frame--ink" data-rail style="--from: -6%">
+              <p class="frame__numeral">01</p>
+              <h3 class="display display--sm frame__title">Will Google Play accept it?</h3>
+              <p class="frame__body">
+                <code>checkPageSizes</code> opens the APK and reads every 64-bit native library
+                itself. Each <code>PT_LOAD</code> must start on a 16 KB boundary, no
+                <code>PT_GNU_RELRO</code> may share a page with writable data, and every
+                uncompressed entry must begin on a 16 KB boundary. It names the dependency that
+                owns the offending library.
+              </p>
+              <p class="frame__note">
+                It reads the ZIP central directory directly, because <code>java.util.zip</code>
+                does not expose data offsets.
+              </p>
+            </article>
+
+            <article class="frame frame--slate" data-rail style="--from: 0%">
+              <p class="frame__numeral">02</p>
+              <h3 class="display display--sm frame__title">Did it get slower?</h3>
+              <p class="frame__body">
+                <code>compareNativeBenchmarks</code> builds the commit where the branch left
+                <code>main</code> in an extracted copy, refuses emulators, and runs ten rounds
+                alternating which binary goes first, pinned to the fastest core. A change counts
+                only if it is both more than 5 % slower and significant at p &lt; 0.01 — and
+                suspects are measured again before anything fails.
+              </p>
+              <p class="frame__note">
+                Alternating the order is what cancels the phone heating up between runs.
+              </p>
+            </article>
+
+            <article class="frame frame--oxblood" data-rail style="--from: 6%">
+              <p class="frame__numeral">03</p>
+              <h3 class="display display--sm frame__title">Does the release build work?</h3>
+              <p class="frame__body">
+                <code>checkReleaseOnDevice</code> runs the device tests against release code. It
+                also downloads the Khronos validation layer, verifies its checksum, injects it
+                into the test APK only, switches the phone's GPU debugging on, streams the
+                validation log, and restores the settings afterwards.
+              </p>
+              <p class="frame__note">
+                The app under test is never modified; only the test APK carries the layer.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="act act--ink" id="colophon">
+      <div class="wrap">
+        <div class="act__head">
+          <p class="act__numeral">06</p>
+          <div>
+            <p class="label">Colophon</p>
+            <h2 class="display display--lg act__title">Start here</h2>
+          </div>
+        </div>
+
+        <div class="frames frames--2">
+          <div class="frame frame--ink">
+            <h3 class="display display--sm frame__title">Rename it</h3>
+            <p class="frame__body">
+              The script rewrites six files and moves the package directories. It refuses to
+              overwrite anything, and <code>--dry-run</code> shows the plan first.
+            </p>
+            <div class="renamer">
+              <div class="field">
+                <label for="app-name">App name</label>
+                <input id="app-name" type="text" value="Ink Example" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="app-package">Package</label>
+                <input id="app-package" type="text" value="dev.ink.example" autocomplete="off" />
+              </div>
+              <p class="renamer__error" id="renamer-error" aria-live="polite"></p>
+              <ol class="rewrites" id="rewrites"></ol>
+            </div>
+          </div>
+
+          <div class="frame frame--slate">
+            <h3 class="display display--sm frame__title">Build it</h3>
+            <p class="frame__body">
+              Python 3 and JDK 21. The compiled shaders and the trained weights are checked in, so
+              the first build needs no extra tools.
+            </p>
+            <div class="command">
+              <span class="command__caption">From the root of your copy</span>
+              <pre id="start-command">python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example --dry-run
+python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example
+./gradlew :app:assembleDebug</pre>
+            </div>
+            <button class="button" type="button" data-copy="start-command">Copy</button>
+            <p class="frame__note">
+              The app needs Android 7.0 (API 24) or newer. Drawing needs Vulkan 1.3; without it, the
+              app says so and draws on the CPU.
+            </p>
+          </div>
+        </div>
+
+        <div class="colophon__grid">
+          <div class="colophon__cell">
+            <p class="label">The template</p>
+            <p class="prose">Fork it, rename it, and keep the release checks.</p>
+            <a class="colophon__link" href="https://github.com/maceip/ndk-perf-base/generate">
+              Use this template <span aria-hidden="true">→</span>
+            </a>
+          </div>
+          <div class="colophon__cell">
+            <p class="label">The source</p>
+            <p class="prose">The app, the checks plugin and the workflows.</p>
+            <a class="colophon__link" href="https://github.com/maceip/ndk-perf-base">
+              github.com/maceip/ndk-perf-base <span aria-hidden="true">→</span>
+            </a>
+          </div>
+          <div class="colophon__cell">
+            <p class="label">Elsewhere</p>
+            <p class="prose">
+              The Linux guest runtime and the upstream patches moved to Hyperbionic; the research
+              branch keeps their history.
+            </p>
+            <a
+              class="colophon__link"
+              href="https://github.com/rpmred/hyperbionic/tree/main/research/ndk-perf"
+            >
+              Hyperbionic <span aria-hidden="true">→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="colophon__foot">
+          <p>Zero Clause BSD. Originally derived from Dan Albert's NDK app template.</p>
+          <p>Set in Anton, Newsreader and IBM Plex Mono.</p>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./engine.js"></script>
+    <script src="./crown.js"></script>
+    <script src="./instrument.js"></script>
   </body>
 </html>

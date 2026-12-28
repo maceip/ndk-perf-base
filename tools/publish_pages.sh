@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build, enable, and publish the single-page Svelte + Coss UI optimization guide
-# for ndk-perf-base via GitHub Pages (workflow build mode).
+# Enable and publish the static illustrated page for ndk-perf-base via
+# GitHub Pages (workflow build mode). The site has no build step: the files in
+# site/ are what gets served.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,8 +12,13 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Verifying local Svelte + Coss UI production build..."
-(cd "${SITE_DIR}" && npm ci && npm run build)
+echo "==> Checking the static site..."
+for file in index.html crown.css crown.js engine.js instrument.js digits.bin; do
+  if [ ! -f "${SITE_DIR}/${file}" ]; then
+    echo "Error: ${SITE_DIR}/${file} is missing." >&2
+    exit 1
+  fi
+done
 
 REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 echo "==> Ensuring GitHub Pages (workflow mode) is enabled for ${REPO}..."
