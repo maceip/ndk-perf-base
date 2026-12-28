@@ -125,13 +125,13 @@
     if (segments.length === 0) {
       readout.textContent = "—";
       setScores(null, -1);
-      statusEl.textContent = "Draw a digit, or press a sample.";
+      statusEl.textContent = "Draw a digit, or hit a sample.";
       return;
     }
 
     if (!weights) {
       readout.textContent = "—";
-      statusEl.textContent = "Waiting for the weights.";
+      statusEl.textContent = "Waiting on the weights.";
       return;
     }
 
@@ -229,7 +229,7 @@
       })
       .catch(function () {
         weightsStatus.textContent =
-          "The weights could not be loaded, so nothing can be scored here.";
+          "The weights didn't load, so nothing can be scored here.";
       });
   }
 
@@ -261,7 +261,7 @@
     if (!sme2Input.checked) {
       kernel = "NEON";
       why =
-        "This CPU does not report SME2, so the NEON kernel runs. On other architectures the " +
+        "This CPU doesn't report SME2, so the NEON kernel runs. On other architectures the " +
         "portable C++ kernel is used instead.";
     } else if (m < 5) {
       kernel = "NEON";
@@ -269,7 +269,7 @@
         "Only " +
         m +
         (m === 1 ? " row" : " rows") +
-        ". SME2 costs as much for one row as for a whole vector, so up to four rows stay on NEON.";
+        ". SME2 costs the same for one row as a whole vector, so up to four rows stay on NEON.";
     } else if (work < 1000) {
       kernel = "NEON";
       why =
@@ -339,11 +339,11 @@
     var parts = pkg.split(".");
     for (var i = 0; i < parts.length; i++) {
       if (!PART_PATTERN.test(parts[i]) || RESERVED[parts[i]]) {
-        return "Use a lowercase reverse-domain package without Java or Kotlin keywords";
+        return "use a lowercase reverse-domain package without Java or Kotlin keywords";
       }
     }
     if (parts.length < 2) {
-      return "Use a lowercase reverse-domain package without Java or Kotlin keywords";
+      return "use a lowercase reverse-domain package without Java or Kotlin keywords";
     }
     return "";
   }

@@ -198,11 +198,7 @@
             <span>PERF</span>
             <span class="cut">BASE</span>
           </h1>
-          <p class="aperture__sub">
-            Draw a digit and the app recognizes it on the device. Kotlin calls C++20 through
-            registered JNI, and a dedicated thread renders with Vulkan 1.3 — or on the CPU when
-            the GPU cannot.
-          </p>
+          <p class="aperture__sub">Draw a digit, the app recognizes it on device. Kotlin calls C++20 via registered JNI, and a dedicated thread renders with Vulkan 1.3 — or on the CPU if the GPU can't.</p>
         </div>
 
         <div class="aperture__strip">
@@ -226,7 +222,7 @@
       </div>
 
       <div class="aperture__bottom">
-        <p class="label">A working app, not a skeleton</p>
+        <p class="label">a working app, not a skeleton</p>
         <a class="aperture__cta" href="https://github.com/maceip/ndk-perf-base/generate">
           Use this template <span aria-hidden="true">→</span>
         </a>
@@ -240,9 +236,9 @@
           <div class="act__head">
             <p class="act__numeral">01</p>
             <div>
-              <p class="label label--ink">Act I — The creed</p>
-              <h2 class="display display--lg act__title">Why this exists</h2>
-              <p class="act__lede">Six articles, each with the evidence beside it.</p>
+              <p class="label label--ink">Act I — The Creed</p>
+              <h2 class="display display--lg act__title">why this exists</h2>
+              <p class="act__lede">Six articles, evidence right next to each one.</p>
             </div>
           </div>
 
@@ -271,19 +267,15 @@
             </li>
             <li class="creed__article">
               <p class="creed__numeral">III</p>
-              <p class="creed__text">
-                The difficulty is never the code you write. It is the <em>plumbing</em> you never
-                see.
-                <span class="creed__note">
+              <p class="creed__text">The hard part is never the code you write. It's the <em>plumbing</em> you never see. <span class="creed__note">
                   16 KB page alignment, a version script that hides every symbol but one,
                   link-time optimization, and test libraries that must never reach a release APK.
-                </span>
-              </p>
+                </span></p>
             </li>
             <li class="creed__article">
               <p class="creed__numeral">IV</p>
               <p class="creed__text">
-                A speed you cannot measure is a rumour.
+                A speed you cannot measure is a rumor.
                 <span class="creed__note">
                   The repository measures itself against its own merge base on a phone: ten
                   alternating rounds on one pinned core, and a Mann-Whitney U test that only fails
@@ -315,10 +307,7 @@
 
           <div class="creed__profession">
             <p class="label">The profession</p>
-            <p>
-              The sample is not the app. The app is the sample, finished — renamed in one command,
-              measured on a phone, shipped without surprises.
-            </p>
+            <p>The sample isn't the app. The app is the sample, finished — renamed in one command, measured on a phone, shipped without surprises.</p>
           </div>
         </div>
       </section>
@@ -331,13 +320,7 @@
             <div>
               <p class="label">Act II — The instrument</p>
               <h2 class="display display--lg act__title">Draw a digit</h2>
-              <p class="act__lede">
-                This is not an illustration. The page is running the app's own rasterizer and its
-                own trained weights, ported from <code>digit_image.cpp</code> and
-                <code>digit_network.cpp</code>. What you draw is scaled into a 20 × 20 box,
-                centered on the ink, rasterized into 28 × 28 and scored by the same 784 → 128 → 10
-                network the phone uses.
-              </p>
+              <p class="act__lede">This isn't an illustration. The page is running the app's own rasterizer and its own trained weights, ported from <code>digit_image.cpp</code> and <code>digit_network.cpp</code>. What you draw is scaled into a 20 × 20 box, centered on the ink, rasterized into 28 × 28 and scored by the same 784 → 128 → 10 network the phone uses.</p>
             </div>
           </div>
 
@@ -359,7 +342,7 @@
                 <button class="button" type="button" data-preset="5">Sample 5</button>
                 <button class="button button--quiet" type="button" id="clear">Clear</button>
               </div>
-              <p class="pad__hint" id="pad-status">Draw a digit, or press a sample.</p>
+              <p class="pad__hint" id="pad-status">Draw a digit, or hit a sample.</p>
             </div>
 
             <div class="frame frame--ink instrument__panel">
@@ -377,7 +360,7 @@
               <p class="label label--ink">The answer</p>
               <p class="readout" id="readout" aria-live="polite">—</p>
               <ol class="scores" id="scores"></ol>
-              <p class="pad__hint pad__hint--ink" id="weights-status">Loading the weights…</p>
+              <p class="pad__hint pad__hint--ink" id="weights-status">loading the weights…</p>
             </div>
           </div>
 
@@ -438,12 +421,7 @@
             <article class="frame frame--oxblood" data-rail style="--from: -6%">
               <p class="frame__numeral">03</p>
               <h3 class="display display--sm frame__title">784 → 128 → 10</h3>
-              <p class="frame__body">
-                The strokes are scaled into a 20 × 20 box, centered on the length-weighted ink and
-                rasterized with the same round-ended coverage the GPU uses. Weights are compiled
-                into the library. The two products are single-row, so on arm64 they always take
-                the NEON kernel; SME2 waits for five rows and a thousand multiply-adds.
-              </p>
+              <p class="frame__body">The strokes get scaled into a 20 × 20 box, centered on the length-weighted ink, and rasterized with the same round-ended coverage the GPU uses. Weights are compiled into the library. The two products are single-row, so on arm64 they always take the NEON kernel; SME2 waits for five rows and a thousand multiply-adds.</p>
               <ul class="spec">
                 <li><span class="spec__key">Weights</span><span class="spec__val">digits.bin, via #embed</span></li>
                 <li><span class="spec__key">Activation</span><span class="spec__val">ReLU, no softmax</span></li>
@@ -454,7 +432,7 @@
 
             <article class="frame frame--ink" data-rail style="--from: 6%">
               <p class="frame__numeral">04</p>
-              <h3 class="display display--sm frame__title">No render passes, no compositor rotation</h3>
+              <h3 class="display display--sm frame__title">no render passes, no compositor rotation</h3>
               <p class="frame__body">
                 Each segment becomes one instance of four vertices. Coverage is computed
                 analytically per fragment — <code>clamp(radius + 0.5 − distance, 0, 1)</code> —
@@ -472,13 +450,8 @@
 
             <article class="frame frame--slate" data-rail style="--from: -6%">
               <p class="frame__numeral">05</p>
-              <h3 class="display display--sm frame__title">The app says how long a frame took</h3>
-              <p class="frame__body">
-                A thread that sleeps between frames looks idle, so the system lowers its clock. A
-                hint session on the canvas thread reports the real work duration, and the target
-                follows the display's actual refresh period. The clock starts after the fence
-                wait, so waiting is never counted as work.
-              </p>
+              <h3 class="display display--sm frame__title">the app shows how long a frame took</h3>
+              <p class="frame__body">A thread sleeping between frames looks idle, so the system drops the clock. A hint session on the canvas thread reports the real work duration, and the target follows the display's actual refresh period. The clock starts after the fence wait, so waiting is never counted as work.</p>
               <ul class="spec">
                 <li><span class="spec__key">Report</span><span class="spec__val">APerformanceHint_reportActualWorkDuration</span></li>
                 <li><span class="spec__key">Target</span><span class="spec__val">AChoreographer refresh-rate callback</span></li>
@@ -490,14 +463,9 @@
             <article class="frame frame--ochre" data-rail style="--from: 6%">
               <p class="frame__numeral">06</p>
               <h3 class="display display--sm frame__title">What ships is checked</h3>
-              <p class="frame__body">
-                Link-time optimization on every configuration but debug. Native tests and their
-                Prefab dependencies exist only in debug and releaseCheck, and a script fails the
-                build if a test library or a JUnit marker reaches the release APK. releaseCheck is
-                release code signed with the debug key, so device tests can run against it.
-              </p>
+              <p class="frame__body">Link-time optimization on every config except debug. Native tests and their Prefab dependencies only exist in debug and releaseCheck, and a script fails the build if a test library or a JUnit marker reaches the release APK. releaseCheck is release code signed with the debug key, so device tests can run against it.</p>
               <ul class="spec">
-                <li><span class="spec__key">Optimize</span><span class="spec__val">-flto on every non-debug build</span></li>
+                <li><span class="spec__key">optimize</span><span class="spec__val">-flto on every non-debug build</span></li>
                 <li><span class="spec__key">Guard</span><span class="spec__val">tools/check_release.py</span></li>
                 <li><span class="spec__key">Variant</span><span class="spec__val">releaseCheck: release code, debug key</span></li>
               </ul>
@@ -514,7 +482,7 @@
             <p class="act__numeral">04</p>
             <div>
               <p class="label">Act IV — The ledger</p>
-              <h2 class="display display--lg act__title">The numbers it is built on</h2>
+              <h2 class="display display--lg act__title">The numbers it's built on</h2>
               <p class="act__lede">
                 Every figure below is read from a build file or the source, not from a benchmark
                 run.
@@ -579,11 +547,7 @@
           <div class="dispatcher">
             <div class="dispatcher__head">
               <h3 class="display display--sm">The dispatcher</h3>
-              <p class="prose">
-                <code>matmul</code> chooses a kernel at run time. Move the shape and the answer
-                changes — this is the real condition from <code>matmul.cpp</code>, not a model of
-                it.
-              </p>
+              <p class="prose"><code>matmul</code> picks a kernel at run time. Move the shape and the answer changes — this is the actual condition from <code>matmul.cpp</code>, not a model of it.</p>
             </div>
 
             <div class="dispatcher__controls">
@@ -648,39 +612,21 @@
                 uncompressed entry must begin on a 16 KB boundary. It names the dependency that
                 owns the offending library.
               </p>
-              <p class="frame__note">
-                It reads the ZIP central directory directly, because <code>java.util.zip</code>
-                does not expose data offsets.
-              </p>
+              <p class="frame__note">It reads the ZIP central directory directly, because <code>java.util.zip</code> doesn't expose data offsets.</p>
             </article>
 
             <article class="frame frame--slate" data-rail style="--from: 0%">
               <p class="frame__numeral">02</p>
               <h3 class="display display--sm frame__title">Did it get slower?</h3>
-              <p class="frame__body">
-                <code>compareNativeBenchmarks</code> builds the commit where the branch left
-                <code>main</code> in an extracted copy, refuses emulators, and runs ten rounds
-                alternating which binary goes first, pinned to the fastest core. A change counts
-                only if it is both more than 5 % slower and significant at p &lt; 0.01 — and
-                suspects are measured again before anything fails.
-              </p>
-              <p class="frame__note">
-                Alternating the order is what cancels the phone heating up between runs.
-              </p>
+              <p class="frame__body"><code>compareNativeBenchmarks</code> builds the commit where the branch left <code>main</code> in an extracted copy, refuses emulators, and runs ten rounds alternating which binary goes first, pinned to the fastest core. A change counts only if it is both more than 5 % slower and significant at p < 0.01 — and suspects are measured again before anything fails.</p>
+              <p class="frame__note">Alternating the order is what stops the phone from heating up between runs.</p>
             </article>
 
             <article class="frame frame--oxblood" data-rail style="--from: 6%">
               <p class="frame__numeral">03</p>
-              <h3 class="display display--sm frame__title">Does the release build work?</h3>
-              <p class="frame__body">
-                <code>checkReleaseOnDevice</code> runs the device tests against release code. It
-                also downloads the Khronos validation layer, verifies its checksum, injects it
-                into the test APK only, switches the phone's GPU debugging on, streams the
-                validation log, and restores the settings afterwards.
-              </p>
-              <p class="frame__note">
-                The app under test is never modified; only the test APK carries the layer.
-              </p>
+              <h3 class="display display--sm frame__title">ok so does the release build actually work?</h3>
+              <p class="frame__body"><code>checkReleaseOnDevice</code> runs the device tests against release code. It downloads the Khronos validation layer, verifies the checksum, injects it into the test APK only, switches on the phone's GPU debugging, streams the validation log, and restores the settings afterwards.</p>
+              <p class="frame__note">The app under test stays untouched; only the test APK carries the layer.</p>
             </article>
           </div>
         </div>
@@ -699,11 +645,8 @@
 
         <div class="frames frames--2">
           <div class="frame frame--ink">
-            <h3 class="display display--sm frame__title">Rename it</h3>
-            <p class="frame__body">
-              The script rewrites six files and moves the package directories. It refuses to
-              overwrite anything, and <code>--dry-run</code> shows the plan first.
-            </p>
+            <h3 class="display display--sm frame__title">Rename</h3>
+            <p class="frame__body">the script rewrites six files and moves the package directories. it refuses to overwrite anything, and <code>--dry-run</code> shows the plan first.</p>
             <div class="renamer">
               <div class="field">
                 <label for="app-name">App name</label>
@@ -719,11 +662,8 @@
           </div>
 
           <div class="frame frame--slate">
-            <h3 class="display display--sm frame__title">Build it</h3>
-            <p class="frame__body">
-              Python 3 and JDK 21. The compiled shaders and the trained weights are checked in, so
-              the first build needs no extra tools.
-            </p>
+            <h3 class="display display--sm frame__title">build it</h3>
+            <p class="frame__body">Python 3 and JDK 21. Compiled shaders and trained weights are checked in, so the first build needs no extra tools.</p>
             <div class="command">
               <span class="command__caption">From the root of your copy</span>
               <pre id="start-command">python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example --dry-run
@@ -741,24 +681,21 @@ python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example
         <div class="colophon__grid">
           <div class="colophon__cell">
             <p class="label">The template</p>
-            <p class="prose">Fork it, rename it, and keep the release checks.</p>
+            <p class="prose">fork it, rename it, keep the release checks</p>
             <a class="colophon__link" href="https://github.com/maceip/ndk-perf-base/generate">
               Use this template <span aria-hidden="true">→</span>
             </a>
           </div>
           <div class="colophon__cell">
             <p class="label">The source</p>
-            <p class="prose">The app, the checks plugin and the workflows.</p>
+            <p class="prose">the app, the checks plugin, and the workflows.</p>
             <a class="colophon__link" href="https://github.com/maceip/ndk-perf-base">
               github.com/maceip/ndk-perf-base <span aria-hidden="true">→</span>
             </a>
           </div>
           <div class="colophon__cell">
-            <p class="label">Elsewhere</p>
-            <p class="prose">
-              The Linux guest runtime and the upstream patches moved to Hyperbionic; the research
-              branch keeps their history.
-            </p>
+            <p class="label">elsewhere</p>
+            <p class="prose">The Linux guest runtime and upstream patches moved to Hyperbionic; the research branch keeps their history.</p>
             <a
               class="colophon__link"
               href="https://github.com/rpmred/hyperbionic/tree/main/research/ndk-perf"
@@ -770,7 +707,7 @@ python3 tools/rename_project.py --name "Ink Example" --package dev.ink.example
 
         <div class="colophon__foot">
           <p>Zero Clause BSD. Originally derived from Dan Albert's NDK app template.</p>
-          <p>Set in Anton, Newsreader and IBM Plex Mono.</p>
+          <p>Set in Anton, Newsreader, and IBM Plex Mono.</p>
         </div>
       </div>
     </footer>
